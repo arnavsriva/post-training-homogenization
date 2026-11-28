@@ -1,0 +1,77 @@
+# Model registry: the single source of truth for lineages, stages and revisions.
+# Every repo id and revision is checked with scripts/verify_hub.py; its output is
+# pasted into DECISIONS.md. Stage revisions are pinned to the commit SHAs verified
+# on 2026-11-28 (D-018). RL checkpoint series are listed by branch name; the SHA each
+# branch resolves to is stored in every generation record at run time.
+
+lineages:
+  olmo3_7b_instruct:
+    description: Olmo 3 7B Instruct pipeline (primary lineage)
+    required: true
+    # NOTE (D-029): Instruct-SFT is warm-started from Olmo-3-7B-Think-SFT, not from the base,
+    # per the Olmo 3 report Sec. 5.2.2. Whether to add Think-SFT as a stage is pending (D-030).
+    stages:
+      - {stage: base, model_id: allenai/Olmo-3-1025-7B, revision: a81bae42db3975be1671e27b9c9a56da1a9f980f}
+      - {stage: sft, model_id: allenai/Olmo-3-7B-Instruct-SFT, revision: e1452fc572d51966ff4aaeb25118b891eb93e549}
+      - {stage: dpo, model_id: allenai/Olmo-3-7B-Instruct-DPO, revision: b33130b7de49f0c2553b5c2b3bc8409ff3e627d1}
+      # main = the step-450 RL checkpoint (commit d42dc9de51ee); later commits are README-only.
+      - {stage: rlvr, model_id: allenai/Olmo-3-7B-Instruct, revision: 6e5971d9eba42665f5bd5a0fcf047f299ce1dccc}
+    rl_checkpoints:
+      # RQ3: intermediate RL checkpoints are Hub branches of the final model repo.
+      - {model_id: allenai/Olmo-3-7B-Instruct, branch_pattern: "^step_?\\d+$", detail: true}
+
+  olmo3_7b_rlzero:
+    description: RL-Zero control, RL directly from the Olmo 3 base (RQ4)
+    required: true
+    stages:
+      - {stage: base, model_id: allenai/Olmo-3-1025-7B, revision: a81bae42db3975be1671e27b9c9a56da1a9f980f}
+      - {stage: rlzero_code, model_id: allenai/Olmo-3-7B-RL-Zero-Code, revision: a961af69d75f9c52b3ae4db7b1664d890229b7ca}
+      - {stage: rlzero_math, model_id: allenai/Olmo-3-7B-RL-Zero-Math, revision: dee26a4074b88215cd1326472e1ab14d0259d892}
+    rl_checkpoints:
+      - {model_id: allenai/Olmo-3-7B-RL-Zero-Code, branch_pattern: "^step_?\\d+$", detail: false}
+      - {model_id: allenai/Olmo-3-7B-RL-Zero-Math, branch_pattern: "^step_?\\d+$", detail: false}
+
+  olmo31_7b_rlzero:
+    description: Olmo 3.1 RL-Zero (same base; the Olmo 3 Math card names 3.1 as its new_version)
+    required: false
+    stages:
+      - {stage: rlzero_code, model_id: allenai/Olmo-3.1-7B-RL-Zero-Code, revision: 1ca3bb30f0e51b7ef05f7d0fefcf0e6b14eefc90}
+      - {stage: rlzero_math, model_id: allenai/Olmo-3.1-7B-RL-Zero-Math, revision: 364820b002fc8e81d11a81c7fc9dd6b49c83cd05}
+    rl_checkpoints:
+      - {model_id: allenai/Olmo-3.1-7B-RL-Zero-Code, branch_pattern: "^step_?\\d+$", detail: false}
+      - {model_id: allenai/Olmo-3.1-7B-RL-Zero-Math, branch_pattern: "^step_?\\d+$", detail: false}
+
+  olmo3_7b_rlzero_mix:
+    description: RL-Zero on a math+code+IF mix, the closest RL-Zero match to Instruct's mixed RL
+    required: false
+    stages:
+      - {stage: rlzero_mix, model_id: allenai/Olmo-3-7B-RL-Zero-Mix, revision: 73b2b1a50d94aec859e22c9b4a524416b5a3a739}
+
+  tulu3_8b:
+    description: Tulu 3 8B replication lineage (base is gated)
+    required: true
+    stages:
+      - {stage: base, model_id: meta-llama/Llama-3.1-8B, revision: d04e592bb4f6aa9cfee91e2e20afa771667e1d4b}
+      - {stage: sft, model_id: allenai/Llama-3.1-Tulu-3-8B-SFT, revision: f2a0b46b0cfda21003c6141b1ff837b7e165524d}
+      - {stage: dpo, model_id: allenai/Llama-3.1-Tulu-3-8B-DPO, revision: a7beb67e33ffd01cc87ac3b46cadc1000985b8db}
+      - {stage: rlvr, model_id: allenai/Llama-3.1-Tulu-3-8B, revision: 666943798adbde0b1aff34626007e26986a3c107}
+
+  olmo3_7b_think:
+    description: Olmo 3 7B Think pipeline (optional, only if budget allows)
+    required: false
+    stages:
+      - {stage: sft, model_id: allenai/Olmo-3-7B-Think-SFT, revision: 6ff857587e040d6d523a3d5f3a56e918f5401d66}
+      - {stage: dpo, model_id: allenai/Olmo-3-7B-Think-DPO, revision: 7b18bf927b430ff06376fdfa5610eb3b1b6a5c38}
+      - {stage: rlvr, model_id: allenai/Olmo-3-7B-Think, revision: d97e442d7cc678210054dbcc9b440894d62c89a4}
+
+  cpu_smoke:
+    description: Tiny model for the CPU / transformers-fallback test path only
+    required: true
+    stages:
+      - {stage: smoke, model_id: Qwen/Qwen2.5-0.5B-Instruct, revision: 7ae557604adf67be50417f59c2c2f167def9a775}
+
+# Hub searches whose results are reported but not used until reviewed by hand.
+discovery:
+  - {author: allenai, search: RL-Zero, note: "Olmo 3 and Olmo 3.1 RL-Zero variants"}
+  - {author: allenai, search: Olmo-3.1-7B, note: "Olmo 3.1 7B releases"}
+  - {author: allenai, search: Olmo-3-7B, note: "all Olmo 3 7B repos (catch renamed stages)"}

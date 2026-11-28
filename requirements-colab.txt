@@ -1,0 +1,4 @@
+# Colab GPU environment: the core pins plus vLLM.
+# vllm 0.34.0 pins torch==2.14.0, which matches requirements.txt.
+-r requirements.txt
+vllm==0.34.0
