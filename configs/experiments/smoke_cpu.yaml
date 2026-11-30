@@ -1,0 +1,19 @@
+# CPU smoke test of the whole pipeline: transformers backend, Qwen2.5-0.5B-Instruct (D-013).
+# A few prompts per task and short outputs; checks records, shards and resume, not results.
+name: smoke_cpu
+backend: transformers
+seed: 20261130
+k: 4
+max_new_tokens: 48
+max_model_len: 4096
+shard_size: 2
+entropy_topk: 20
+decoders: [native, deployed]
+models:
+  - {lineage: cpu_smoke, stage: smoke}
+tasks:
+  - {task: humanevalplus, n_prompts: 2}
+  - {task: mbppplus, n_prompts: 2}
+  - {task: math500, n_prompts: 2}
+  - {task: noveltybench, split: curated, n_prompts: 2}
+transformers: {device: cpu, dtype: float32}

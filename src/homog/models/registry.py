@@ -3,25 +3,40 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+PromptFormat = Literal["chat", "plain"]
+
+
 class StageEntry(_Strict):
     stage: str
     model_id: str
     revision: str = "main"
+    # How this checkpoint is prompted: its own chat template, or the plain-text template
+    # for models without one (Q-002).
+    prompt_format: PromptFormat = "chat"
+    # Text appended after the chat template's generation prompt (Q-008), e.g. closing an
+    # empty think block.
+    assistant_prefill: str = ""
+    # RL step this checkpoint corresponds to, when known (D-019: Instruct `main` = 450).
+    rl_step: int | None = None
 
 
 class CheckpointSeriesEntry(_Strict):
     model_id: str
     branch_pattern: str
+    stage: str  # stage label given to every checkpoint in the series, e.g. "rlvr"
     detail: bool = True  # query every matching branch (sha, size), not just list it
+    prompt_format: PromptFormat = "chat"
+    assistant_prefill: str = ""
 
 
 class LineageEntry(_Strict):
@@ -66,11 +81,31 @@ class DatasetEntry(_Strict):
     domain: str
     revision: str = "main"
     required: bool = True
+    # split name -> file path inside the dataset repo (.parquet or .jsonl)
+    files: dict[str, str] = Field(default_factory=dict)
+    default_split: str | None = None
+
+    def split_file(self, split: str | None) -> tuple[str, str]:
+        """(split, file path) for a requested split, falling back to the default split."""
+        name = split or self.default_split
+        if name is None:
+            if len(self.files) != 1:
+                raise ValueError(f"{self.task}: name a split, one of {sorted(self.files)}")
+            name = next(iter(self.files))
+        if name not in self.files:
+            raise ValueError(f"{self.task}: unknown split {name!r}, have {sorted(self.files)}")
+        return name, self.files[name]
 
 
 class DatasetRegistry(_Strict):
     datasets: tuple[DatasetEntry, ...]
     discovery: tuple[DiscoveryEntry, ...] = ()
+
+    def get(self, task: str) -> DatasetEntry:
+        for d in self.datasets:
+            if d.task == task:
+                return d
+        raise KeyError(f"unknown task {task!r}; known: {[d.task for d in self.datasets]}")
 
 
 def _read_yaml(path: Path) -> dict[str, object]:

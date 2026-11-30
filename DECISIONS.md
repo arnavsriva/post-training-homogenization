@@ -253,6 +253,107 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
     Crossover"*.
   - **Run order to fit the budget: Q-009.**
 
+## B2. Decisions made while building the generation pipeline (2026-11-30)
+
+### D-032 Prompt formats live in `configs/prompts.yaml`; code prompts copy EvalPlus. ADOPTED
+- Code (HumanEval+, MBPP+) copies EvalPlus' protocol exactly (github.com/evalplus/evalplus
+  @ 26d6d00bb1fd, `evalplus/provider/utility.py` and `vllm.py`, read 2026-11-30):
+  - Chat models get the instruction prefix in the user turn and the response prefix plus
+    ```` ```python ```` appended after the generation prompt.
+  - Base models get the raw task prompt.
+  - Stop strings are EvalPlus' own.
+  - `tests/test_prompting.py` checks that our builder reproduces EvalPlus' `make_raw_chat_prompt`
+    on a ChatML template.
+- Data source: the pinned HF mirrors, verified against the EvalPlus release files on
+  2026-11-30.
+  - HumanEval+ (v0.1.10): all 164 prompts are identical.
+  - MBPP+ (v0.2.0): the HF rows hold only the description and test list, so we rebuild EvalPlus'
+    prompt as a docstring with the description and first test. 18 HF descriptions keep a
+    source URL that the release removes, so we remove URLs. After that, all 378 prompts are
+    identical.
+- Math and open-ended formats are our own choices:
+  - MATH-500 chat: problem + "Please reason step by step, and put your final answer within
+    \\boxed{}."
+  - MATH-500 plain: "Problem: ... Solution:" with the same instruction, stopping at a new
+    "Problem:".
+  - NoveltyBench chat: the prompt as is. Whether this matches NoveltyBench's own generation
+    script (system prompt or not) is UNVERIFIED.
+  - NoveltyBench plain: "User: ... Assistant:", stopping at "\nUser:".
+- Templates substitute `{prompt}` verbatim, never with `str.format`, so LaTeX and code braces
+  are safe.
+- Rejected:
+  - Templates in code: this breaks the config-driven rule.
+  - The `evalplus` package as a dependency: it pins its own stack, and we only need its prompt
+    strings, which are now tested.
+
+### D-033 Every sampling parameter is explicit; the CPU backend has its own sampling loop. ADOPTED
+- Finding (transformers 5.22.2 source, `GenerationMixin._prepare_generation_config`): any
+  sampling field left unset is filled from the checkpoint's `generation_config.json`. Qwen2.5,
+  for example, ships its own repetition penalty and top-k, which would leak in silently.
+- Decision:
+  - `configs/decoding.yaml` sets temperature, top_p, top_k and min_p for every decoder.
+  - The CPU backend does not call `model.generate`. It runs a short sampling loop over
+    transformers model forwards, applying temperature, then min_p, then top_k/top_p. That is
+    vLLM 0.34's order (`vllm/v1/worker/gpu/sample/sampler.py` @ v0.34.0).
+  - vLLM applies a checkpoint's sampling defaults only when no `SamplingParams` are given
+    (`LLM.get_default_sampling_params`), and we always pass them.
+  - Stop token ids are passed explicitly to both backends: the EOS ids from
+    `generation_config.json` plus the tokenizer's EOS.
+- Rejected: `model.generate` with a full `GenerationConfig`. It is fragile, because any field a
+  future checkpoint sets and we forget would leak in.
+- CPU and GPU samples are not bit-identical; the CPU path exists for tests (D-013).
+
+### D-034 vLLM API checked against v0.34.0 source; entropy = top-20 truncated raw entropy. ADOPTED (resolves Q-003)
+- Checked in the v0.34.0 tag (`sampling_params.py`, `outputs.py`, `logprobs.py`,
+  `config/model.py`, `entrypoints/llm.py`):
+  - `LLM(model, revision, tokenizer_revision, dtype, quantization, seed,
+    gpu_memory_utilization, enforce_eager, **kwargs)`.
+  - `generate(prompts, sampling_params)`, where `sampling_params` may be a per-prompt list.
+  - `TokensPrompt` is exported.
+  - `SamplingParams` has a per-request `seed` and a `min_p` field.
+  - `logprobs_mode` defaults to `raw_logprobs`, i.e. before temperature and top-p. We set it
+    explicitly.
+  - Each position holds the top-k logprobs (ranks 1..k, `max_logprobs` default 20) plus the
+    sampled token.
+- Entropy (Q-003 option a):
+  - Per generated token we keep the top-20 truncated entropy of the raw (T = 1) distribution,
+    and the missing probability mass.
+  - Per sample we store the mean, median, p90, max, mean tail mass, and the raw log-likelihood
+    of the sampled tokens.
+  - The CPU backend also stores the exact entropy. On the Qwen 0.5B smoke run (64 samples) the
+    top-20 value averaged 0.51 nats against 0.59 exact, with a mean tail mass of 1.0% (max
+    6.5%). That is not negligible. The stored tail mass `m` bounds the exact entropy:
+    H_k <= H <= H_k - m log m + m log(V - k).
+  - If the 7B runs show a similar gap, add Q-003 option (b): exact entropy by re-scoring a
+    subset of samples with transformers.
+- Each prompt's token ids come from the HF tokenizer and are passed to vLLM as `TokensPrompt`,
+  so both backends see identical inputs. Our ids equal transformers'
+  `apply_chat_template(tokenize=True)` for Tulu 3, Olmo 3 Instruct and Qwen2.5 (checked
+  2026-11-30).
+- UNVERIFIED until the first Colab run: the vLLM 0.34.0 wheel on Colab's CUDA (D-022), and the
+  CPU overhead of returning 20 logprobs per token. Set `entropy_topk: 0` to measure that
+  overhead.
+
+### D-035 Shard layout, resume rule and seeds. ADOPTED
+- The layout is documented in `src/homog/generate/shards.py`:
+  `<root>/<experiment>/<model>@<rev>/<task>-<split>/<decoder>/shard_NNNNN.jsonl.gz`, plus a
+  `.done.json` marker per shard, `_unit.json` per unit, and `inputs.jsonl.gz` with the exact
+  model inputs.
+- A shard is complete when its marker matches the unit fingerprint, the record count and the
+  file size.
+  - All files are written to a temp name and renamed.
+  - The unit fingerprint covers the model SHA, prompt format, prefill, format spec, prompt ids,
+    decoder, k, token limits, seed, shard size, entropy k, backend and dtype.
+  - A changed setting is refused (`FingerprintMismatchError`) instead of mixing samples.
+- Seeds: per prompt, `sha256(base_seed|task|prompt_id|decoder)`, independent of model, batching
+  and shard size. A resumed run reproduces an uninterrupted one. This was tested offline, and on
+  the CPU a regenerated shard gave identical texts.
+- With vLLM, `scripts/generate.py` runs each model in its own subprocess, so the GPU is fully
+  freed between models.
+- Rejected:
+  - A single output file per model: a lost session would cost the whole model.
+  - Reading every shard to test completeness: too slow on Drive.
+
 ---
 
 ## C. Open questions that need the author (2026-11-28)
@@ -266,10 +367,15 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
   The base -> SFT transition therefore changes both weights and prompt format. Options: a fixed
   plain-text completion template for base models, plus an ablation that runs SFT with the same
   plain template to size the format effect.
+  Update 2026-11-30: implemented as proposed (`prompt_format: plain` on base stages,
+  templates in `configs/prompts.yaml`, D-032). An experiment can override a stage's format
+  (`prompt_format:` on a model entry) for the ablation. The ablation itself is not yet
+  scheduled.
 - **Q-003 Token entropy with vLLM.** vLLM returns top-k logprobs, not the full distribution, so
   exact per-token entropy needs logits. Options: (a) entropy truncated to the top-20 logprobs
   (cheap, biased low, consistent across models); (b) exact entropy from a transformers
   re-scoring pass on a subset. Decide in the generation task.
+  Resolved 2026-11-30: option (a), see D-034.
 - **Q-004 NoveltyBench scoring.** v1.0 partitions with a DeBERTa-v3-large classifier and scores
   utility with Skywork-Reward-Gemma-2-27B. A 27B model in bf16 needs about 54 GB, which fits
   neither the L4 nor the A100 40 GB without quantization. v1.1 uses paid API judges. Options:
@@ -308,6 +414,13 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
       already KV-bound (Q-007).
   - Caveat: as with Q-002, the base -> Think-SFT transition then changes both the weights and
     the output format.
+  - Update 2026-11-30: implemented as `assistant_prefill: "\n</think>\n"` in `models.yaml`.
+    The rendered input ends in `<think>\n</think>\n`, checked with `scripts/preview_inputs.py`.
+    New caveat: the default system prompts differ. Think-SFT's template injects "You are Olmo, a
+    helpful AI assistant built by Ai2..." while Instruct-SFT/DPO/final inject "You are a
+    helpful function-calling AI assistant...". The Think-SFT -> Instruct-SFT transition
+    therefore also changes the system prompt. Options: keep each checkpoint's own default (as
+    now), or pass one fixed system prompt to all chat checkpoints.
 - **Q-009 Run order under the budget (PROPOSED, 2026-11-28, D-031).**
   - Measure first: a CPU smoke run, then one Colab run of Olmo-3-7B-Instruct on a prompt subset
     to replace Q-006's assumed throughput.
@@ -322,6 +435,26 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
     6. RL-Zero Code/Math finals, then their step series if budget remains.
   - Why: every completed step is usable in the paper even if later steps never run, and the
     contributions come before the replication.
+- **Q-010 Tulu 3 and the BOS token (added 2026-11-30).** Tulu 3's chat template has no
+  `bos_token`, so its chat inputs start without `<|begin_of_text|>`. Our tokenization matches
+  transformers' own `apply_chat_template(tokenize=True)` exactly, but whether Tulu was *trained*
+  with a BOS token is UNVERIFIED; its model card does not mention BOS. The Llama-3.1-8B base,
+  in plain format, does get BOS from its tokenizer. Check open-instruct's training
+  tokenization before the Tulu runs.
+- **Q-011 RL-Zero prompting (added 2026-11-30; blocks the RL-Zero runs).** Neither RL-Zero
+  model can take our shared chat formats as they are. Seen with `scripts/preview_inputs.py`:
+  - `Olmo-3-7B-RL-Zero-Math`'s "chat template" is a plain math wrapper, with no chat markers.
+    It wraps any user text in "Solve the following math problem step by step... Answer:
+    $Answer...", even code and NoveltyBench prompts. Our boxed-answer instruction then
+    conflicts with its "Answer:" format.
+  - `Olmo-3-7B-RL-Zero-Code` opens a `<think>` block, so our code response prefix lands inside
+    the reasoning trace.
+  - Options:
+    - (a) Run each RL-Zero model only on its own domain, with task text passed raw (no extra
+      instruction), and close or keep the think block as decided for Think-SFT (Q-008).
+    - (b) Drop RL-Zero from the generation runs, if RQ4 becomes a citation of Karouzos et
+      al. (D-031 proposal).
+  - Needs a per-model prompt override, which the pipeline does not have yet.
 
 ---
 

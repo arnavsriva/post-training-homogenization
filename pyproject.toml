@@ -27,7 +27,8 @@ known-first-party = ["homog"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+# Offline by default; run Hub-dependent tests with `pytest -m network`.
+addopts = "-q -m 'not network'"
 markers = [
     "network: needs Hugging Face Hub access (deselect with -m 'not network')",
 ]

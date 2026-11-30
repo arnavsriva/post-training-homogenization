@@ -1,0 +1,47 @@
+# Prompt formats per task (D-032). Each template contains the literal placeholder {prompt}
+# exactly once. It is substituted verbatim (no str.format), so braces in LaTeX or code are safe.
+#
+#   chat:  `user` is the user message rendered with the checkpoint's own chat template.
+#          `assistant_prefix` is appended after the template's generation prompt (and after any
+#          stage-level assistant_prefill from models.yaml). `stop` strings end generation.
+#   plain: completion template for checkpoints without a chat template (base models, Q-002).
+#
+# Code formats copy EvalPlus exactly (github.com/evalplus/evalplus @ 26d6d00bb1fd,
+# evalplus/provider/utility.py and evalplus/provider/vllm.py): instruction and response
+# prefixes for chat models, the raw prompt for base models, and EvalPlus' stop strings.
+# Math and open-ended formats are our own choices (D-032).
+
+formats:
+  humanevalplus:
+    chat:
+      user: "Please provide a self-contained Python script that solves the following problem in a markdown code block:\n```\n{prompt}\n```\n"
+      assistant_prefix: "Below is a Python script with a self-contained function that solves the problem and passes corresponding tests:\n```python\n"
+      strip_prompt: true
+      stop: ["<|endoftext|>", "<|endofmask|>", "</s>", "\nif __name__", "\ndef main(", "\nprint(", "\n```\n"]
+    plain:
+      template: "{prompt}"
+      stop: ["<|endoftext|>", "<|endofmask|>", "</s>", "\nif __name__", "\ndef main(", "\nprint(", "\ndef ", "\nclass ", "\nimport ", "\nfrom ", "\nassert "]
+
+  mbppplus:
+    chat:
+      user: "Please provide a self-contained Python script that solves the following problem in a markdown code block:\n```\n{prompt}\n```\n"
+      assistant_prefix: "Below is a Python script with a self-contained function that solves the problem and passes corresponding tests:\n```python\n"
+      strip_prompt: true
+      stop: ["<|endoftext|>", "<|endofmask|>", "</s>", "\nif __name__", "\ndef main(", "\nprint(", "\n```\n"]
+    plain:
+      template: "{prompt}"
+      stop: ["<|endoftext|>", "<|endofmask|>", "</s>", "\nif __name__", "\ndef main(", "\nprint(", "\n\"\"\"", "\nassert"]
+
+  math500:
+    chat:
+      user: "{prompt}\n\nPlease reason step by step, and put your final answer within \\boxed{}."
+    plain:
+      template: "Problem:\n{prompt}\n\nPlease reason step by step, and put your final answer within \\boxed{}.\n\nSolution:"
+      stop: ["\nProblem:"]
+
+  noveltybench:
+    chat:
+      user: "{prompt}"
+    plain:
+      template: "User: {prompt}\nAssistant:"
+      stop: ["\nUser:"]

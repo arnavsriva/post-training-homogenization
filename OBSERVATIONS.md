@@ -1,7 +1,31 @@
 # OBSERVATIONS.md
 
-Results and surprises, dated. No experimental results exist yet; everything below is from Hub
-metadata and the literature check. Anything not checked first-hand is marked UNVERIFIED.
+Results and surprises, dated. No study results exist yet; entries are from Hub metadata, the
+literature check and pipeline smoke runs. Anything not checked first-hand is marked UNVERIFIED.
+
+## 2026-11-30: generation pipeline built (CPU smoke only; no study results yet)
+
+- **CPU smoke run works end to end** (Qwen2.5-0.5B-Instruct, transformers backend, 4 tasks x 2
+  prompts x 2 decoders x k = 4, 48 tokens). It wrote 64 records in 51 s at about 60 tok/s on
+  the laptop CPU. A re-run loaded nothing and took 0.7 s. A deleted shard came back with
+  identical texts and entropies. These numbers say nothing about Colab throughput.
+- **Top-20 truncated entropy underestimates the exact entropy noticeably** on the smoke run
+  (64 samples, Qwen 0.5B, 48 tokens): mean 0.51 vs 0.59 nats exact. The mean tail mass outside
+  the top 20 is 1.0% (max 6.5%), and one sample's gap is 0.50 nats. The bias is largest at
+  high-entropy positions, so it may differ by stage (base models are flatter). Check it on the
+  7B models before relying on top-20 entropy for RQ3 (D-034).
+- **transformers 5.x silently fills unset sampling fields from generation_config.json.**
+  Qwen2.5-0.5B-Instruct ships repetition_penalty 1.1, top_k 20, top_p 0.8 and T 0.7. That is
+  why the CPU backend has its own sampling loop (D-033).
+- **The HF mirrors of EvalPlus match the official releases:** HumanEval+ exactly; MBPP+ once
+  source URLs are removed from 18 descriptions (D-032).
+- **Chat templates differ in ways that touch the study** (rendered with
+  `scripts/preview_inputs.py`, tokenizers only):
+  - Olmo 3 Instruct SFT/DPO/final inject a default "function-calling assistant" system
+    prompt, while Think-SFT injects a different "You are Olmo..." one (Q-008).
+  - Tulu 3's template has no BOS token (Q-010).
+  - RL-Zero-Math's template is a math-only plain wrapper that ends in an "Answer:"
+    instruction, and RL-Zero-Code opens a `<think>` block (Q-011).
 
 ## 2026-11-28: Hub and literature checks (no generations yet)
 

@@ -91,8 +91,10 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   `dataclass`/pydantic models over loose dicts at module boundaries.
 - `ruff check .` and `ruff format .` clean (line length 100); `pytest` green before handing over.
   Tests run offline on CPU; tests needing the Hub are marked `@pytest.mark.network`.
-- Config-driven: one YAML per experiment in `configs/experiments/`; lineages and revisions only in
-  `configs/models.yaml`; datasets in `configs/datasets.yaml`. No hard-coded paths: output root
+- Config-driven: one YAML per experiment in `configs/experiments/`; lineages, revisions and
+  per-stage prompt format only in `configs/models.yaml`; datasets in `configs/datasets.yaml`;
+  named decoders in `configs/decoding.yaml` (every sampling parameter explicit, D-033); prompt
+  templates in `configs/prompts.yaml` (D-032). No hard-coded paths: output root
   comes from config or the `HOMOG_OUTPUT_ROOT` environment variable (Drive on Colab).
 - Seeds fixed in config and logged in every record.
 - Resumability: deterministic shard keys, atomic writes (write temp file, then rename), skip a
@@ -103,13 +105,15 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   library versions.
 - Scripts in `scripts/` are thin CLIs over `homog` modules; notebooks in `notebooks/` only call
   scripts or `homog` functions (no logic that isn't in the package).
+- Before spending GPU time on a new checkpoint or prompt format, render its inputs with
+  `scripts/preview_inputs.py` and read them.
 
 ## Layout
 
 ```
-configs/      models.yaml, datasets.yaml, experiments/*.yaml
+configs/      models.yaml, datasets.yaml, decoding.yaml, prompts.yaml, experiments/*.yaml
 src/homog/    models/ generate/ tasks/ verify/ metrics/ analysis/
-scripts/      CLIs (verify_hub.py, ...)
+scripts/      CLIs: verify_hub, generate, preview_inputs, summarize_run
 notebooks/    Colab runners
 tests/        offline pytest suite
 paper/        related_work.md, drafts

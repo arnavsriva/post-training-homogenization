@@ -1,0 +1,71 @@
+#!/usr/bin/env python
+"""Render the exact model inputs of an experiment for inspection, without loading weights.
+
+Downloads only tokenizer and generation-config files, so it runs on the CPU machine. Use it
+before spending GPU time to check every checkpoint's chat template, prefill, stop strings and
+stop token ids.
+
+Usage:
+    python scripts/preview_inputs.py \
+        --experiment configs/experiments/throughput_olmo_instruct.yaml --out outputs/preview
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from homog.generate.config import load_experiment
+from homog.generate.plan import max_tokens_for, resolve_model
+from homog.generate.runner import default_services, encode_inputs, load_registries, select_prompts
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--experiment", type=Path, required=True)
+    p.add_argument("--config-dir", type=Path, default=REPO_ROOT / "configs")
+    p.add_argument("--out", type=Path, default=REPO_ROOT / "outputs" / "preview")
+    p.add_argument("--n", type=int, default=1, help="prompts shown per task")
+    return p.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    config = load_experiment(args.experiment)
+    regs = load_registries(args.config_dir)
+    services = default_services(config)
+    prompts = select_prompts(config, regs, services)
+    for ref in config.models:
+        spec = resolve_model(ref, regs.models)
+        sha = services.resolve_sha(spec.model_id, spec.revision)
+        encoder = services.make_encoder(spec.model_id, sha)
+        lines = [
+            f"model: {spec.model_id}@{spec.revision} (sha {sha})",
+            f"lineage/stage: {spec.lineage}/{spec.stage}  prompt_format: {spec.prompt_format}",
+            f"stop_token_ids: {list(encoder.stop_token_ids)}",
+            "",
+        ]
+        for (task, split), task_prompts in prompts.items():
+            shown = task_prompts[: args.n]
+            enc = encode_inputs(spec, encoder, regs, task, shown)
+            for p in shown:
+                e = enc[p.prompt_id]
+                lines += [
+                    f"=== {task}-{split} {p.prompt_id}: {len(e.token_ids)} input tokens, "
+                    f"max_tokens {max_tokens_for(len(e.token_ids), config)}, "
+                    f"stop {list(e.model_input.stop)!r}",
+                    e.model_input.text + "<<<END OF INPUT>>>",
+                    "",
+                ]
+        out = args.out / f"{spec.slug}.txt"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("\n".join(lines), encoding="utf-8")
+        print(f"wrote {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

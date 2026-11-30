@@ -1,0 +1,20 @@
+# Q-009 step 1: measure real vLLM throughput, output lengths and truncation on Colab before
+# the main runs, to replace Q-006's assumed numbers. One model, 32 prompts per task, both
+# decoders, full 4096-token budget (max_new_tokens null = up to max_model_len, Q-001).
+name: throughput_olmo_instruct
+backend: vllm
+seed: 20261130
+k: 16
+max_new_tokens: null
+max_model_len: 4096
+shard_size: 32
+entropy_topk: 20
+decoders: [native, deployed]
+models:
+  - {lineage: olmo3_7b_instruct, stage: rlvr}
+tasks:
+  - {task: humanevalplus, n_prompts: 32}
+  - {task: mbppplus, n_prompts: 32}
+  - {task: math500, n_prompts: 32}
+  - {task: noveltybench, split: curated, n_prompts: 32}
+vllm: {gpu_memory_utilization: 0.90, enforce_eager: false}
