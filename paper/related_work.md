@@ -6,7 +6,7 @@ unless marked *(full text)*, meaning the claim was checked in the arXiv HTML. Ve
 when the arXiv record states it. Entries the scan found but did not open are listed at the end as
 UNVERIFIED and must not be cited until opened.
 
-## Scoop assessment: RQ1 has already been done on our primary lineage
+## Positioning: RQ1 has already been done on our primary lineage
 
 **Karouzos, Tan & Aletras (2026), arXiv 2604.16027** traces output diversity through three Olmo 3
 7B lineages: Think, Instruct, and RL-Zero. It covers 13 checkpoints, 15 tasks and four diversity
@@ -32,8 +32,12 @@ base model (confirmed in the Olmo 3 report, see D-029 in DECISIONS.md).
 
 On Tulu 3, the stage-wise picture is also partly covered: Shypula et al. (code and creative
 writing), Fortier et al. (open-ended, stages after the base) and Parikh (one-word answers) all
-use the Tulu 3 8B stage checkpoints. **Following the brief, work stopped here pending the
-author's decision.** Gaps still open are in the last section.
+use the Tulu 3 8B stage checkpoints.
+
+**Decision (2026-11-28, DECISIONS.md D-031):** the paper is reframed around the gaps in the last
+section. RQ3, RQ5 and RQ2 are the contributions. RQ1 is presented as a replication on Olmo 3
+Instruct (with the Think-SFT warm start as its own stage) and Tulu 3 under one protocol, and
+Karouzos et al. are cited up front as the source of the Olmo 3 stage-wise result.
 
 ## Entries
 
@@ -256,7 +260,7 @@ author's decision.** Gaps still open are in the last section.
 - The claim that NoveltyBench itself reports the largest drop at DPO for OLMo 2 stages: not
   checked against the paper.
 
-## Remaining gaps our paper could own (for the author's decision)
+## Gaps this paper targets (adopted 2026-11-28, D-031)
 
 1. **RQ3: RL dynamics on released checkpoints.** Diversity and token entropy across
    `step_050` .. `step_400` + final (step 450) of Olmo-3-7B-Instruct. The RL-Zero repos carry

@@ -4,9 +4,11 @@ Stage-wise attribution of homogenization in open post-training pipelines (ACL 20
 "Homogenization and Knowledge Collapse in LLMs"). Inference-only: we sample public checkpoints of
 the Olmo 3 and Tulu 3 pipelines and measure where output diversity is lost.
 
-> **Status (2026-11-28):** repo scaffold and Hub verification are done. The prior-work check found
-> overlapping work (Karouzos et al. 2026, arXiv 2604.16027). The research questions are on hold
-> until the author decides on a reframing; see `DECISIONS.md` D-030 and `paper/related_work.md`.
+> **Status (2026-11-28):** the repo scaffold and Hub verification are done. Karouzos et al. (2026,
+> arXiv 2604.16027) already did stage-wise attribution on Olmo 3 7B. The paper is reframed around
+> the gaps they leave: RL dynamics on step checkpoints, per-stage decoder recovery, and the
+> correct-strategy -> pass@k crossover link. Stage attribution becomes a replication on Olmo 3 and
+> Tulu 3 (`DECISIONS.md` D-031). The generation pipeline is next.
 
 ## Layout
 

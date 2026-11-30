@@ -14,6 +14,7 @@ def test_repo_registries_load() -> None:
     assert "olmo3_7b_instruct" in models.lineages
     assert [s.stage for s in models.lineages["olmo3_7b_instruct"].stages] == [
         "base",
+        "sft_think_warmstart",
         "sft",
         "dpo",
         "rlvr",

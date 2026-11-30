@@ -6,33 +6,51 @@ every session. The full original brief is condensed here; DECISIONS.md is the re
 ## Paper
 
 - Title (working): *Where Does the Diversity Go? Stage-wise Attribution of Homogenization in Open
-  Post-Training Pipelines.*
+  Post-Training Pipelines.* It is too close to Karouzos et al.'s title, and a replacement is
+  PROPOSED in D-031.
 - Venue: ACL 2027, special theme track "Homogenization and Knowledge Collapse in LLMs".
   ARR deadline 2027-01-04 AoE; author submits 2027-01-02. Short paper (4 pages) unless told "long".
 - Inference-only. No training of any kind.
 
+## Framing (D-031, adopted 2026-11-28)
+
+Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribution on Olmo 3 7B
+(K = 16, T 0.6 / top_p 0.95). Cite them up front.
+
+- **Contributions:** RQ3, RQ5 and RQ2. These are the gaps their paper leaves open (see
+  `paper/related_work.md`).
+- **Replication:** RQ1, on two lineages under one protocol.
+
 ## Research questions
 
-- **RQ1 Stage attribution**: diversity lost at each transition base -> SFT -> DPO -> RLVR, per
-  domain (code, math, open-ended).
-- **RQ2 Correct but homogeneous**: among correct code/math answers, does RLVR reduce the number of
-  distinct solution strategies, and does that predict the pass@k crossover vs the parent?
-- **RQ3 RL dynamics**: diversity and token entropy across intermediate RLVR checkpoints
-  (`step_XXX` branches of `allenai/Olmo-3-7B-Instruct`; `main` is step 450, see D-019).
+- **RQ1 Stage attribution (replication)**: diversity lost at each transition, per domain (code,
+  math, open-ended).
+  - Olmo 3 Instruct: base -> Think-SFT warm start -> Instruct-SFT -> DPO -> RLVR (D-029).
+  - Tulu 3: base -> SFT -> DPO -> RLVR.
+- **RQ2 Correct but homogeneous (contribution)**: among correct code/math answers, does RLVR
+  reduce the number of distinct solution strategies, and does that predict a pass@k crossover
+  against the parent? Test the crossover with Yang 2026's paired test.
+- **RQ3 RL dynamics (contribution)**: diversity and token entropy across intermediate RLVR
+  checkpoints (`step_XXX` branches of `allenai/Olmo-3-7B-Instruct`; `main` is step 450, see
+  D-019).
 - **RQ4 RL-Zero control**: does RL from base (`Olmo-3-7B-RL-Zero-Code/-Math`) homogenize like RL
-  after SFT+DPO?
-- **RQ5 Model vs decoder**: how much diversity temperature/min-p recover at each stage, and at
-  what quality cost.
+  after SFT+DPO? Karouzos et al. already report RL-Zero, so making it a control inside RQ3 is
+  PROPOSED (D-031).
+- **RQ5 Model vs decoder (contribution)**: how much diversity temperature and min-p recover at
+  each stage, and at what quality cost. This tests Karouzos et al.'s claim that collapse "cannot
+  be addressed at inference time alone".
 
 ## Models (all verified on the Hub; ids and SHAs live in `configs/models.yaml`)
 
-- Olmo 3 7B Instruct: `allenai/Olmo-3-1025-7B` -> `Olmo-3-7B-Instruct-SFT` -> `-DPO` ->
-  `Olmo-3-7B-Instruct`.
+- Olmo 3 7B Instruct: `allenai/Olmo-3-1025-7B` -> `Olmo-3-7B-Think-SFT` (warm start, D-029) ->
+  `Olmo-3-7B-Instruct-SFT` -> `-DPO` -> `Olmo-3-7B-Instruct`. Sampling Think-SFT within 4096
+  tokens is Q-008.
 - RL-Zero: `allenai/Olmo-3-7B-RL-Zero-Code`, `-Math`. Optional: Olmo 3.1 RL-Zero Code/Math,
   RL-Zero-Mix.
 - Tulu 3 8B: `meta-llama/Llama-3.1-8B` (gated) -> `allenai/Llama-3.1-Tulu-3-8B-SFT` -> `-DPO` ->
   `Llama-3.1-Tulu-3-8B`.
-- Optional, budget permitting: `allenai/Olmo-3-7B-Think-SFT` -> `-Think-DPO` -> `Olmo-3-7B-Think`.
+- Optional, budget permitting: the rest of the Think chain, `-Think-DPO` -> `Olmo-3-7B-Think`
+  (Think-SFT itself is now required).
 - CPU test model only: `Qwen/Qwen2.5-0.5B-Instruct`.
 
 ## Tasks and sampling
@@ -40,7 +58,9 @@ every session. The full original brief is condensed here; DECISIONS.md is the re
 - EvalPlus HumanEval+ and MBPP+ (code, executed), MATH-500 (math, answer-checked), NoveltyBench
   (open-ended; `yimingzhang/novelty-bench`).
 - k = 16 samples per prompt.
-- Decoding configs: `native` = T 1.0, top_p 1.0. `deployed` = T 0.6, top_p 0.95.
+- Decoding configs: `native` = T 1.0, top_p 1.0. `deployed` = T 0.6, top_p 0.95 for every
+  lineage (D-025; Tulu ships top_p 0.9). The RQ5 temperature x min-p grid comes on top of these.
+- Proposed run order under the budget: Q-009 in DECISIONS.md.
 
 ## Compute constraints (hard)
 

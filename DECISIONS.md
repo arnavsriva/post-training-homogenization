@@ -155,7 +155,8 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
 - Weight identity is checked by fingerprinting the LFS sha256 of the weight files, not by
   downloading anything.
 
-### D-025 One "deployed" setting for all lineages. PROPOSED
+### D-025 One "deployed" setting for all lineages. ADOPTED (2026-11-28, with D-031)
+- Adopted as part of option (a) in D-030, which compares lineages under one protocol.
 - Finding: `generation_config.json` of Tulu 3 8B SFT, DPO and final sets T 0.6 / **top_p 0.9**,
   not 0.95.
 - Proposal: keep T 0.6 / top_p 0.95 for every lineage so stages and lineages are compared under
@@ -188,7 +189,7 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
   gitignored; shards live on Drive.
 - Rejected: flat scripts directory. Why: the CPU and GPU paths must share one tested package.
 
-### D-029 Olmo 3 Instruct-SFT is warm-started from Think-SFT, not from the base. ADOPTED (fact); handling PROPOSED
+### D-029 Olmo 3 Instruct-SFT is warm-started from Think-SFT, not from the base. ADOPTED (fact and handling, 2026-11-28, with D-031)
 - Evidence: Olmo 3 technical report (arXiv 2512.13961v2, Sec. 5.2.2, "Starting from Olmo 3 Think
   SFT"). The SFT stage of Olmo 3 Instruct is trained starting from the Olmo 3 Think SFT model as a
   "warm-start". Karouzos et al. (2026, Sec. 3.1) state the same. Both were read in the arXiv HTML
@@ -199,10 +200,14 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
   Instruct-SFT, two SFT stages with different data. The brief's lineage (D-003) is incomplete.
 - Proposal: add `allenai/Olmo-3-7B-Think-SFT` (already verified, sha 6ff857587e04) as an
   explicit `sft_think_warmstart` stage between base and Instruct-SFT. Report base -> Think-SFT and
-  Think-SFT -> Instruct-SFT separately. Not applied to `configs/models.yaml` yet, pending the
-  author's decision (D-030).
+  Think-SFT -> Instruct-SFT separately.
+- Applied 2026-11-28: `configs/models.yaml` lineage `olmo3_7b_instruct` is now base ->
+  `sft_think_warmstart` (Think-SFT @ 6ff857587e04) -> sft -> dpo -> rlvr. Think-SFT is therefore
+  a required model. How to sample it within 4096 tokens is Q-008.
+- Rejected: keeping the brief's four-stage chain. It would attribute two different SFT stages to
+  one transition, and Karouzos et al. already point out the warm start.
 
-### D-030 Prior-work check found RQ1 already done on Olmo 3 7B. STOPPED; awaiting the author
+### D-030 Prior-work check found RQ1 already done on Olmo 3 7B. STOPPED; resolved by D-031
 - Finding: Karouzos, Tan & Aletras (2026), "Where does output diversity collapse in
   post-training?", arXiv 2604.16027. It covers stage-wise diversity attribution on 13 Olmo 3 7B
   checkpoints (Think, Instruct, RL-Zero), 15 tasks including code, math and open-ended, K = 16,
@@ -218,6 +223,35 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
     replication (Olmo 3 + Tulu 3, one protocol).
   - (b) Keep RQ1 as the headline but make Tulu 3 and the Think-SFT warm start central.
   - (c) Pick a different question.
+
+### D-031 Reframe around the gaps Karouzos et al. leave open (option a of D-030). ADOPTED (2026-11-28, author)
+- Decision (the author chose the recommended option):
+  - The contributions are RQ3 (RL dynamics on the `step_` checkpoints), RQ5 (per-stage decoder
+    recovery, including min-p, with its quality cost) and RQ2 (whether the loss of distinct
+    correct strategies predicts a pass@k crossover against the parent, tested with Yang 2026's
+    paired test).
+  - RQ1 becomes a cross-lineage replication: Olmo 3 Instruct with the Think-SFT warm start as its
+    own stage (D-029), and Tulu 3, both under one protocol (D-025).
+  - Karouzos et al. (2026, arXiv 2604.16027) are cited in the introduction as the source of the
+    Olmo 3 stage-wise result. Where our tasks overlap with theirs, we compare against their
+    numbers.
+- Consequences applied now: D-025 and D-029 adopted; `configs/models.yaml`, `CLAUDE.md`,
+  `README.md` and `paper/related_work.md` updated.
+- Rejected:
+  - (b) RQ1 as the headline: one more lineage on top of a published preprint is a weak claim
+    for a theme-track paper.
+  - (c) A new question: it throws away the verified setup with about five weeks to submission.
+- Follow-on proposals (not yet agreed; the author can veto each):
+  - **RQ4 becomes a control inside RQ3.** Karouzos et al. already report that RL-Zero keeps 93%
+    of base diversity, so a separate RL-Zero result adds little. The RL-Zero repos' own `step_`
+    branches allow the same dynamics analysis for RL from base, as a contrast to RL after
+    SFT+DPO.
+  - **Change the working title.** "Where Does the Diversity Go?" is close to Karouzos et al.'s
+    "Where does output diversity collapse in post-training?". Candidates: *"Can Decoding Undo
+    Post-Training Homogenization? Stage-wise and RL-step Evidence from Olmo 3 and Tulu 3"*, or
+    *"Homogenization During RL: Step-level Dynamics, Decoder Recovery and the pass@k
+    Crossover"*.
+  - **Run order to fit the budget: Q-009.**
 
 ---
 
@@ -249,25 +283,60 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
   + 500 + 100 curated NoveltyBench), k = 16 and 2 decoders, that is ~658k samples. At an assumed
   ~350 output tokens each, ~230M output tokens; at an assumed 1,000 tok/s aggregate, ~64
   GPU-hours before RQ5. The real throughput must come from the first Colab run.
+  Update 2026-11-28 (D-031): Think-SFT adds a 19th model, and the RQ5 grid and RQ2's k = 64
+  subset come on top. Re-estimate after the throughput run (Q-009).
 - **Q-007 Olmo 3 7B is KV-cache-bound on an L4.** Its config has 32 KV heads (full MHA):
   512 KiB of bf16 KV cache per token, vs 128 KiB for Llama 3.1 8B (8 KV heads). After 14.6 GB of
   weights, an L4 holds roughly 11k cached tokens, i.e. low concurrency. Prefer A100 sessions
   for Olmo runs. An fp8 KV cache would also change numerics, so treat it as forbidden under
   D-012 unless the author decides otherwise.
+- **Q-008 Sampling Think-SFT within 4096 tokens (added 2026-11-28, D-029).**
+  - Facts, checked on the Hub at 6ff857587e04: the chat template's generation prompt ends with
+    `<|im_start|>assistant\n<think>`, so every sample opens a reasoning trace.
+    `generation_config.json` sets T 0.6 / top_p 0.95 / max_new_tokens 32768.
+  - Karouzos et al. generate with a 32,768-token length. They also run the Think checkpoints
+    with an empty `<think>\n</think>\n` block prefilled ("Think-not-thinking") *(full text,
+    Sec. 3)*.
+  - Proposal: sample Think-SFT with the think block closed at once, so it answers directly. This
+    makes it comparable to Instruct-SFT, whose SFT data has reasoning traces stripped. Store the
+    exact prefill string in every record, and report the truncation rate as for every model
+    (Q-001).
+  - Rejected:
+    - Letting it think within 4096 tokens: many traces would likely be cut before the answer
+      (UNVERIFIED until measured).
+    - Raising `max_model_len` for this one model: it breaks a hard constraint, and Olmo is
+      already KV-bound (Q-007).
+  - Caveat: as with Q-002, the base -> Think-SFT transition then changes both the weights and
+    the output format.
+- **Q-009 Run order under the budget (PROPOSED, 2026-11-28, D-031).**
+  - Measure first: a CPU smoke run, then one Colab run of Olmo-3-7B-Instruct on a prompt subset
+    to replace Q-006's assumed throughput.
+  - Then run one job per model, covering all of that model's decoder configs, in this order:
+    1. The Olmo Instruct chain: base, Think-SFT, SFT, DPO, final (native + deployed). These are
+       RQ1, the ends of RQ3 (DPO = step 0, final = step 450) and the RQ5 anchors.
+    2. The eight `step_` checkpoints (native + deployed) for RQ3.
+    3. The RQ5 temperature x min-p grid on a fixed prompt subset at each Olmo stage.
+    4. The Tulu chain (native + deployed) for the RQ1 replication.
+    5. k = 64 on a MATH-500 and MBPP+ subset for the final model vs its DPO parent only, for RQ2
+       (Q-005).
+    6. RL-Zero Code/Math finals, then their step series if budget remains.
+  - Why: every completed step is usable in the paper even if later steps never run, and the
+    contributions come before the replication.
 
 ---
 
 ## D. Hub snapshot: `scripts/verify_hub.py` output (2026-11-28)
 
-Command: `python scripts/verify_hub.py --out-md outputs/hub/verify_hub.md --out-json outputs/hub/verify_hub.json` (exit code 0).
+Command: `python scripts/verify_hub.py --out-md outputs/hub/verify_hub.md --out-json outputs/hub/verify_hub.json` (exit code 0). Re-run after D-031 added the Think-SFT stage; it replaces the 09:43 UTC snapshot.
 
-Generated 2026-11-28 09:43 UTC by `scripts/verify_hub.py` (huggingface_hub 2.5.0; HF token present: yes). Weights GB = sum of weight files on that revision, in 1e9 bytes. Params from the Hub's safetensors metadata.
+Generated 2026-11-28 11:40 UTC by `scripts/verify_hub.py` (huggingface_hub 2.5.0; HF token present: yes). Weights GB = sum of weight files on that revision, in 1e9 bytes. Params from the Hub's safetensors metadata.
 
 **Stage checkpoints**
 
 | repo | used as | status | sha | params | weights GB | access | license | chat template | last modified |
 |---|---|---|---|---|---|---|---|---|---|
 | `allenai/Olmo-3-1025-7B`@a81bae42db3975be1671e27b9c9a56da1a9f980f | olmo3_7b_instruct/base, olmo3_7b_rlzero/base | ok | `a81bae42db39` | 7.30B | 14.60 | open | apache-2.0 | no | 2026-04-21 |
+| `allenai/Olmo-3-7B-Think-SFT`@6ff857587e040d6d523a3d5f3a56e918f5401d66 | olmo3_7b_instruct/sft_think_warmstart, olmo3_7b_think/sft | ok | `6ff857587e04` | 7.30B | 14.60 | open | apache-2.0 | yes | 2026-01-05 |
 | `allenai/Olmo-3-7B-Instruct-SFT`@e1452fc572d51966ff4aaeb25118b891eb93e549 | olmo3_7b_instruct/sft | ok | `e1452fc572d5` | 7.30B | 14.60 | open | apache-2.0 | yes | 2026-01-05 |
 | `allenai/Olmo-3-7B-Instruct-DPO`@b33130b7de49f0c2553b5c2b3bc8409ff3e627d1 | olmo3_7b_instruct/dpo | ok | `b33130b7de49` | 7.30B | 14.60 | open | apache-2.0 | yes | 2026-06-25 |
 | `allenai/Olmo-3-7B-Instruct`@6e5971d9eba42665f5bd5a0fcf047f299ce1dccc | olmo3_7b_instruct/rlvr | ok | `6e5971d9eba4` | 7.30B | 14.60 | open | apache-2.0 | yes | 2026-06-25 |
@@ -280,7 +349,6 @@ Generated 2026-11-28 09:43 UTC by `scripts/verify_hub.py` (huggingface_hub 2.5.0
 | `allenai/Llama-3.1-Tulu-3-8B-SFT`@f2a0b46b0cfda21003c6141b1ff837b7e165524d | tulu3_8b/sft | ok | `f2a0b46b0cfd` | 8.03B | 16.06 | open | llama3.1 | yes | 2025-01-30 |
 | `allenai/Llama-3.1-Tulu-3-8B-DPO`@a7beb67e33ffd01cc87ac3b46cadc1000985b8db | tulu3_8b/dpo | ok | `a7beb67e33ff` | 8.03B | 16.06 | open | llama3.1 | yes | 2025-06-11 |
 | `allenai/Llama-3.1-Tulu-3-8B`@666943798adbde0b1aff34626007e26986a3c107 | tulu3_8b/rlvr | ok | `666943798adb` | 8.03B | 16.06 | open | llama3.1 | yes | 2025-02-13 |
-| `allenai/Olmo-3-7B-Think-SFT`@6ff857587e040d6d523a3d5f3a56e918f5401d66 | olmo3_7b_think/sft | ok | `6ff857587e04` | 7.30B | 14.60 | open | apache-2.0 | yes | 2026-01-05 |
 | `allenai/Olmo-3-7B-Think-DPO`@7b18bf927b430ff06376fdfa5610eb3b1b6a5c38 | olmo3_7b_think/dpo | ok | `7b18bf927b43` | 7.30B | 14.60 | open | apache-2.0 | yes | 2026-06-25 |
 | `allenai/Olmo-3-7B-Think`@d97e442d7cc678210054dbcc9b440894d62c89a4 | olmo3_7b_think/rlvr | ok | `d97e442d7cc6` | 7.30B | 14.60 | open | apache-2.0 | yes | 2026-06-25 |
 | `Qwen/Qwen2.5-0.5B-Instruct`@7ae557604adf67be50417f59c2c2f167def9a775 | cpu_smoke/smoke | ok | `7ae557604adf` | 0.49B | 0.99 | open | apache-2.0 | yes | 2024-09-25 |
