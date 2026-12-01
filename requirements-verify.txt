@@ -1,0 +1,16 @@
+# Pins for the CPU-only stages: task loading, verification and analysis (no torch, no vLLM).
+# Enough for `python -m homog.verify` on a Colab CPU runtime; requirements.txt includes this
+# file, so every pin lives in exactly one place.
+huggingface_hub==2.5.0
+pyyaml==6.0.4
+pydantic==2.14.4
+numpy==2.4.6
+pandas==3.1.1
+pyarrow==26.0.1  # reads the parquet files of the pinned datasets
+# Math answer checking (D-042). math-verify 0.9.0 requires latex2sympy2_extended==1.11.0; the
+# antlr4 runtime is the version its `antlr4-13-2` extra selects. sympy is the version torch
+# 2.14.0 already installs.
+math-verify==0.9.0
+latex2sympy2_extended==1.11.0
+antlr4-python3-runtime==4.13.2
+sympy==1.14.0

@@ -59,7 +59,7 @@ from homog.models.registry import (
     load_dataset_registry,
     load_model_registry,
 )
-from homog.tasks.prompts import TaskPrompt, select_subset
+from homog.tasks.prompts import Prompt, select_subset
 
 log = logging.getLogger("homog.generate")
 
@@ -89,7 +89,7 @@ class Services:
     """Everything that touches the network, the GPU or the disk cache, injected for testing."""
 
     resolve_sha: Callable[[str, str], str]
-    load_prompts: Callable[[DatasetEntry, str | None], list[TaskPrompt]]
+    load_prompts: Callable[[DatasetEntry, str | None], list[Prompt]]
     make_encoder: Callable[[str, str], PromptEncoder]
     make_backend: Callable[[ModelSpec, str], Backend]
     detect_device: Callable[[], DeviceInfo]
@@ -172,7 +172,7 @@ def select_tasks(
         all_prompts = services.load_prompts(entry, split)
         fmt = regs.prompts.get(ref.task).base_fewshot
         exemplars = resolve_exemplars(fmt, all_prompts)
-        pool = [p for p in all_prompts if p.prompt_id not in set(fmt.shot_ids)]
+        pool = [p for p in all_prompts if p.id not in set(fmt.shot_ids)]
         out[(ref.task, split)] = TaskData(
             task=ref.task,
             split=split,
@@ -193,7 +193,7 @@ class PendingShard:
     unit_dir: Path
     manifest: dict[str, Any]  # shared by every shard of the unit; updated as shards finish
     index: int
-    prompts: tuple[TaskPrompt, ...]
+    prompts: tuple[Prompt, ...]
 
 
 @dataclass
@@ -237,7 +237,7 @@ def plan_model(
                     remove_stale_tmp(unit_dir.parent)  # inputs.jsonl
                 for index, shard_prompts in unit.shards(config.shard_size):
                     plan.n_shards += 1
-                    ids = [p.prompt_id for p in shard_prompts]
+                    ids = [p.id for p in shard_prompts]
                     if not shard_is_complete(unit_dir, manifest, index, ids):
                         plan.pending.append(
                             PendingShard(unit, unit_dir, manifest, index, shard_prompts)
@@ -263,7 +263,7 @@ def encode_inputs(
     regs: Registries,
     td: TaskData,
     config: ExperimentConfig,
-    prompts: Sequence[TaskPrompt] | None = None,
+    prompts: Sequence[Prompt] | None = None,
 ) -> dict[str, EncodedInput]:
     """Token ids of every prompt; fails before any GPU time if a prompt does not fit."""
     if fmt == "chat" and not encoder.has_chat_template:
@@ -274,23 +274,21 @@ def encode_inputs(
     for p in td.prompts if prompts is None else prompts:
         mi = build_input(p, formats, fmt, spec.prefill_for(fmt), encoder.render_chat, exemplars)
         ids = tuple(encoder.encode(mi.text, mi.add_special_tokens))
-        out[p.prompt_id] = EncodedInput(mi, ids, max_tokens_for(len(ids), config))
+        out[p.id] = EncodedInput(mi, ids, max_tokens_for(len(ids), config))
     return out
 
 
-def write_inputs_file(
-    path: Path, prompts: Sequence[TaskPrompt], enc: dict[str, EncodedInput]
-) -> None:
+def write_inputs_file(path: Path, prompts: Sequence[Prompt], enc: dict[str, EncodedInput]) -> None:
     if path.exists():
         return
     rows = [
         {
-            "prompt_id": p.prompt_id,
-            "input_text": enc[p.prompt_id].model_input.text,
-            "input_sha256": enc[p.prompt_id].sha256,
-            "n_input_tokens": len(enc[p.prompt_id].token_ids),
-            "n_shots": enc[p.prompt_id].model_input.n_shots,
-            "add_special_tokens": enc[p.prompt_id].model_input.add_special_tokens,
+            "prompt_id": p.id,
+            "input_text": enc[p.id].model_input.text,
+            "input_sha256": enc[p.id].sha256,
+            "n_input_tokens": len(enc[p.id].token_ids),
+            "n_shots": enc[p.id].model_input.n_shots,
+            "add_special_tokens": enc[p.id].model_input.add_special_tokens,
         }
         for p in prompts
     ]
@@ -323,15 +321,15 @@ def _requests(
     params = shard.unit.decoder.params
     return [
         GenRequest(
-            prompt_token_ids=enc[p.prompt_id].token_ids,
+            prompt_token_ids=enc[p.id].token_ids,
             n=config.k,
             temperature=params.temperature,
             top_p=params.top_p,
             top_k=params.top_k,
             min_p=params.min_p,
-            max_tokens=enc[p.prompt_id].max_tokens,
-            seed=prompt_seed(config.seed, shard.unit.data.task, p.prompt_id, shard.unit.decoder),
-            stop=enc[p.prompt_id].model_input.stop,
+            max_tokens=enc[p.id].max_tokens,
+            seed=prompt_seed(config.seed, shard.unit.data.task, p.id, shard.unit.decoder),
+            stop=enc[p.id].model_input.stop,
             stop_token_ids=eos,
             logprobs_topk=config.entropy_topk,
         )
@@ -410,7 +408,7 @@ def run_model(
             for p, req, samples in zip(shard.prompts, requests, results, strict=True):
                 if len(samples) != config.k:
                     raise RuntimeError(f"backend returned {len(samples)} samples, not {config.k}")
-                e = enc[p.prompt_id]
+                e = enc[p.id]
                 decoding = DecodingRecord(
                     name=unit.decoder.name,
                     temperature=req.temperature,
@@ -439,7 +437,7 @@ def run_model(
                         rl_step=spec.rl_step,
                         task=unit.data.task,
                         split=unit.data.split,
-                        prompt_id=p.prompt_id,
+                        prompt_id=p.id,
                         prompt_format=unit.prompt_format,
                         n_shots=e.model_input.n_shots,
                         assistant_text=e.model_input.assistant_text,
@@ -471,7 +469,7 @@ def run_model(
                 shard.unit_dir,
                 shard.manifest,
                 shard.index,
-                [p.prompt_id for p in shard.prompts],
+                [p.id for p in shard.prompts],
                 records,
                 stats or None,
                 now,

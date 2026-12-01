@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from homog.models.registry import PromptFormat
 
 PLACEHOLDER = "{prompt}"
+RESERVED_RUN_NAME = "verdicts"  # <output_root>/verdicts/ holds verification output
 OUTPUT_ROOT_ENV = "HOMOG_OUTPUT_ROOT"
 
 
@@ -199,6 +200,13 @@ class ExperimentConfig(_Strict):
     output_root: str | None = None
     vllm: VllmOptions = VllmOptions()
     transformers: TransformersOptions = TransformersOptions()
+
+    @field_validator("name")
+    @classmethod
+    def _not_reserved(cls, v: str) -> str:
+        if v == RESERVED_RUN_NAME:
+            raise ValueError(f"{v!r} is reserved: verdicts live in <output_root>/{v}/ (D-043)")
+        return v
 
     @model_validator(mode="after")
     def _unique_models(self) -> ExperimentConfig:

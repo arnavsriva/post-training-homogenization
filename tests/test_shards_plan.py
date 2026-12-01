@@ -36,7 +36,7 @@ from homog.generate.shards import (
     write_shard,
 )
 from homog.models.registry import load_model_registry
-from homog.tasks.prompts import TaskPrompt
+from homog.tasks.prompts import Prompt
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MODELS = load_model_registry(REPO_ROOT / "configs" / "models.yaml")
@@ -190,7 +190,7 @@ def test_config_defaults_and_refusals() -> None:
 
 
 def _data(n: int) -> TaskData:
-    prompts = tuple(TaskPrompt("math500", "test", f"p{i}", "q") for i in range(n))
+    prompts = tuple(Prompt(f"p{i}", "math500", "q", split="test") for i in range(n))
     shots = tuple(Exemplar(f"s{i}", "a") for i in range(3))
     return TaskData("math500", "test", "math500", prompts, shots)
 
@@ -208,7 +208,7 @@ def test_seeds_shards_limit_and_token_budget() -> None:
     unit = WorkUnit(_data(5), "chat", NATIVE)
     assert [(i, len(ps)) for i, ps in unit.shards(2)] == [(0, 2), (1, 2), (2, 1)]
     limited = WorkUnit(_data(5), "chat", NATIVE, limit=3)
-    assert [(i, [p.prompt_id for p in ps]) for i, ps in limited.shards(2)] == [
+    assert [(i, [p.id for p in ps]) for i, ps in limited.shards(2)] == [
         (0, ["p0", "p1"]),
         (1, ["p2"]),
     ]

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from homog.generate.config import PLACEHOLDER, BaseFewshotFormat, TaskFormats
 from homog.models.registry import PromptFormat
-from homog.tasks.prompts import TaskPrompt
+from homog.tasks.prompts import Prompt
 
 Message = dict[str, str]
 ChatRenderer = Callable[[Sequence[Message]], str]  # messages -> text ending in the gen prompt
@@ -36,20 +36,20 @@ def fill(template: str, prompt: str) -> str:
 
 
 def resolve_exemplars(
-    fmt: BaseFewshotFormat, task_prompts: Sequence[TaskPrompt]
+    fmt: BaseFewshotFormat, task_prompts: Sequence[Prompt]
 ) -> tuple[Exemplar, ...]:
     """The format's exemplars: inline shots, or dataset prompts with their reference solution."""
     if fmt.shots:
         return tuple(Exemplar(s.prompt, s.response) for s in fmt.shots)
-    by_id = {p.prompt_id: p for p in task_prompts}
+    by_id = {p.id: p for p in task_prompts}
     out = []
     for sid in fmt.shot_ids:
         if sid not in by_id:
             raise KeyError(f"few-shot exemplar {sid!r} is not in the task data")
         p = by_id[sid]
-        if "solution" not in p.meta:
+        if "solution" not in p.metadata:
             raise ValueError(f"few-shot exemplar {sid!r} has no reference solution")
-        out.append(Exemplar(p.prompt, p.meta["solution"]))
+        out.append(Exemplar(p.text, p.metadata["solution"]))
     return tuple(out)
 
 
@@ -70,8 +70,14 @@ def fewshot_prefix(fmt: BaseFewshotFormat, exemplars: Sequence[Exemplar]) -> str
     )
 
 
+def query_text(prompt: Prompt, fmt: BaseFewshotFormat) -> str:
+    """The end of a base_fewshot input: the query's filled template, which the model continues
+    (code verification runs this text followed by the completion)."""
+    return fill(fmt.template, _task_text(prompt.text, fmt.strip_prompt))
+
+
 def build_input(
-    prompt: TaskPrompt,
+    prompt: Prompt,
     formats: TaskFormats,
     prompt_format: PromptFormat,
     assistant_prefill: str = "",
@@ -82,9 +88,7 @@ def build_input(
         if assistant_prefill:
             raise ValueError("assistant_prefill applies to the chat format only")
         fmt = formats.base_fewshot
-        text = fewshot_prefix(fmt, exemplars) + fill(
-            fmt.template, _task_text(prompt.prompt, fmt.strip_prompt)
-        )
+        text = fewshot_prefix(fmt, exemplars) + query_text(prompt, fmt)
         return ModelInput(
             text=text,
             add_special_tokens=True,
@@ -98,7 +102,7 @@ def build_input(
         raise ValueError("few-shot exemplars apply to the base_fewshot format only")
     chat = formats.chat
     rendered = render_chat(
-        [{"role": "user", "content": fill(chat.user, _task_text(prompt.prompt, chat.strip_prompt))}]
+        [{"role": "user", "content": fill(chat.user, _task_text(prompt.text, chat.strip_prompt))}]
     )
     assistant_text = assistant_prefill + chat.assistant_prefix
     return ModelInput(

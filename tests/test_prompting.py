@@ -19,7 +19,7 @@ from homog.generate.prompting import (
     fill,
     resolve_exemplars,
 )
-from homog.tasks.prompts import TaskPrompt
+from homog.tasks.prompts import Prompt
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = load_prompt_registry(REPO_ROOT / "configs" / "prompts.yaml")
@@ -53,7 +53,7 @@ FORMATS = TaskFormats(
         stop=("\nProblem",),
     ),
 )
-PROMPT = TaskPrompt("math500", "test", "p1", "  1+{1}?  ")
+PROMPT = Prompt("p1", "math500", "  1+{1}?  ", split="test")
 SHOTS = (Exemplar("2+2?", "\n4\n\n"), Exemplar("3+3?", "6"))
 
 
@@ -92,14 +92,14 @@ def test_chat_input_appends_prefill_then_prefix() -> None:
 
 def test_exemplars_come_from_dataset_solutions_or_inline_shots() -> None:
     data = [
-        TaskPrompt("math500", "test", "s2", "B", {"solution": "b"}),
-        TaskPrompt("math500", "test", "s1", "A", {"solution": "a"}),
+        Prompt("s2", "math500", "B", {"solution": "b"}, split="test"),
+        Prompt("s1", "math500", "A", {"solution": "a"}, split="test"),
     ]
     assert resolve_exemplars(FORMATS.base_fewshot, data) == (Exemplar("A", "a"), Exemplar("B", "b"))
     with pytest.raises(KeyError, match="s2"):
         resolve_exemplars(FORMATS.base_fewshot, data[1:])
     with pytest.raises(ValueError, match="reference solution"):
-        resolve_exemplars(FORMATS.base_fewshot, [*data[1:], TaskPrompt("m", "t", "s2", "B")])
+        resolve_exemplars(FORMATS.base_fewshot, [*data[1:], Prompt("s2", "m", "B", split="t")])
     inline = BaseFewshotFormat(template="U: {prompt}", shots=(Shot(prompt="hi", response="yo"),))
     assert resolve_exemplars(inline, []) == (Exemplar("hi", "yo"),)
     with pytest.raises(ValidationError):
@@ -124,7 +124,7 @@ def evalplus_raw_chat_prompt(task_prompt: str) -> str:
 def test_repo_code_formats_reproduce_evalplus_prompts(task: str) -> None:
     formats = PROMPTS.get(task)
     code = 'def f(x):\n    """Return x."""\n'
-    mi = build_input(TaskPrompt(task, "test", "t", code), formats, "chat", "", render)
+    mi = build_input(Prompt("t", task, code, split="test"), formats, "chat", "", render)
     assert mi.text == evalplus_raw_chat_prompt(code)
     assert "\n```\n" in mi.stop
     # Base models: three exemplars, then EvalPlus' raw prompt to complete.
@@ -132,7 +132,7 @@ def test_repo_code_formats_reproduce_evalplus_prompts(task: str) -> None:
         Exemplar(f'def g{i}():\n    """Doc."""\n', "\n\n    return 1\n") for i in range(3)
     )
     base = build_input(
-        TaskPrompt(task, "test", "t", code), formats, "base_fewshot", exemplars=shots
+        Prompt("t", task, code, split="test"), formats, "base_fewshot", exemplars=shots
     )
     assert base.text.endswith("\n\n" + code) and base.n_shots == 3
     assert base.text.startswith('def g0():\n    """Doc."""\n    return 1\n\ndef g1')

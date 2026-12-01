@@ -2,15 +2,10 @@
 # torch and transformers are pinned to the versions vllm==0.34.0 requires
 # (torch==2.14.0, transformers>=5.16.1,<5.23.0) so both environments match.
 # numpy 2.5.x needs Python >=3.12, so numpy stays on 2.4.x for Python 3.11.
-huggingface_hub==2.5.0
-pyyaml==6.0.4
-pydantic==2.14.4
-numpy==2.4.6
-pandas==3.1.1
+-r requirements-verify.txt
 tqdm==4.70.1
 torch==2.14.0
 transformers==5.22.2
-pyarrow==26.0.1  # reads the parquet files of the pinned datasets
 
 # Dev tooling
 pytest==9.2.0

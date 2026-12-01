@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from homog.models.registry import DatasetEntry
-from homog.tasks.prompts import TaskPrompt, parse_rows
+from homog.tasks.prompts import Prompt, first_n, parse_rows
 
 Downloader = Callable[[str, str, str], str]  # (repo_id, filename, revision) -> local path
 
@@ -33,9 +33,13 @@ def read_rows(path: str | Path) -> list[dict[str, Any]]:
 
 
 def load_task_prompts(
-    entry: DatasetEntry, split: str | None = None, download: Downloader = hub_download
-) -> list[TaskPrompt]:
-    """All prompts of one task split, read from the revision pinned in datasets.yaml."""
+    entry: DatasetEntry,
+    split: str | None = None,
+    download: Downloader = hub_download,
+    limit: int | None = None,
+) -> list[Prompt]:
+    """Prompts of one task split, read from the revision pinned in datasets.yaml, in dataset
+    order; only the first `limit` if given (pilots)."""
     split_name, filename = entry.split_file(split)
     path = download(entry.repo_id, filename, entry.revision)
-    return parse_rows(entry.task, read_rows(path), split_name)
+    return first_n(parse_rows(entry.task, read_rows(path), split_name), limit)

@@ -1,0 +1,24 @@
+# Verification settings (D-041, D-042, D-043). The code and math sections are part of every
+# verdict unit's fingerprint: changing them refuses to mix verdicts (rerun with --recompute).
+
+code:
+  # A sample's wall-clock limit is clamp(timeout_factor x the reference solution's wall time on
+  # the same machine, min_timeout_s, max_timeout_s), in the spirit of EvalPlus' ground-truth
+  # time limits. Wall time includes interpreter start-up and loading the test inputs.
+  timeout_factor: 4.0
+  min_timeout_s: 4.0
+  max_timeout_s: 60.0
+  memory_mb: 4096       # address-space limit per program; enforced on Linux only
+
+math:
+  parse_timeout_s: 5    # math-verify's own (signal-based) limits per parse and per comparison
+  verify_timeout_s: 5
+  hard_timeout_s: 30    # a check still running after this is killed with its worker
+  float_rounding: 6     # math-verify defaults
+  numeric_precision: 15
+
+passk:
+  max_k: 16
+  n_bootstrap: 10000
+  confidence: 0.95
+  seed: 20261201

@@ -211,8 +211,10 @@ def write_shard(
     records: Sequence[Mapping[str, Any]],
     stats: Sequence[TokenStats] | None,
     completed_at: str,
+    extra: Mapping[str, Any] | None = None,
 ) -> None:
-    """Write one shard's files, then record it in the manifest (mutated and saved)."""
+    """Write one shard's files, then record it in the manifest (mutated and saved). `extra`
+    adds fields to the manifest entry (verdict shards record their generation shard)."""
     jsonl_path, npz_path = shard_paths(unit_dir, index)
     npz_meta = None
     if stats is not None:
@@ -229,6 +231,7 @@ def write_shard(
         "jsonl": _file_meta(data),
         "npz": npz_meta,
         "completed_at": completed_at,
+        **(extra or {}),
     }
     write_json_atomic(unit_dir / MANIFEST, manifest)
 

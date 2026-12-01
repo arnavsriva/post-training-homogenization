@@ -12,7 +12,7 @@ from homog.generate.prompting import Exemplar, fewshot_prefix
 from homog.generate.shards import canonical_json, model_slug
 from homog.models.hub import step_number
 from homog.models.registry import CheckpointSeriesEntry, ModelRegistry, PromptFormat, StageKind
-from homog.tasks.prompts import TaskPrompt
+from homog.tasks.prompts import Prompt
 
 
 @dataclass(frozen=True)
@@ -107,7 +107,7 @@ class TaskData:
     task: str
     split: str
     dir_name: str  # output directory: the task, plus "-<split>" for a non-default split
-    prompts: tuple[TaskPrompt, ...]  # evaluation prompts in run order (exemplars excluded)
+    prompts: tuple[Prompt, ...]  # evaluation prompts in run order (exemplars excluded)
     exemplars: tuple[Exemplar, ...]  # for the base_fewshot format
 
 
@@ -121,11 +121,11 @@ class WorkUnit:
     limit: int | None = None  # run only the first `limit` prompts (--limit)
 
     @property
-    def prompts(self) -> tuple[TaskPrompt, ...]:
+    def prompts(self) -> tuple[Prompt, ...]:
         ps = self.data.prompts
         return ps if self.limit is None else ps[: self.limit]
 
-    def shards(self, size: int) -> list[tuple[int, tuple[TaskPrompt, ...]]]:
+    def shards(self, size: int) -> list[tuple[int, tuple[Prompt, ...]]]:
         ps = self.prompts
         return [(i // size, ps[i : i + size]) for i in range(0, len(ps), size)]
 
@@ -159,7 +159,7 @@ def unit_fingerprint(
     The prompt list is the full one (before --limit), so a limited run and a full run share
     their unit and the full run extends it.
     """
-    ids = [p.prompt_id for p in unit.data.prompts]
+    ids = [p.id for p in unit.data.prompts]
     fmt = formats.spec(unit.prompt_format)
     prefix = fewshot_prefix(formats.base_fewshot, unit.data.exemplars)
     return {

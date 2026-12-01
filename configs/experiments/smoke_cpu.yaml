@@ -1,12 +1,13 @@
 # CPU smoke test of the whole pipeline: transformers backend, Qwen2.5-0.5B-Instruct (D-013).
 # A few prompts per task and short outputs; checks records, shards, resume and both prompt
-# formats (the instruct model also runs in base_fewshot, as the format control does), not
-# results.
+# formats (the instruct model also runs in base_fewshot, as the format control does), and the
+# verifiers, not results. 384 output tokens let most code and some math samples finish, so
+# verification sees passes and failures, not only truncated outputs (D-043).
 name: smoke_cpu
 backend: transformers
 seed: 20261130
 k: 4
-max_new_tokens: 48
+max_new_tokens: 384
 max_model_len: 4096
 shard_size: 50
 entropy_topk: 20

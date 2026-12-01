@@ -69,6 +69,13 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 - Run: `python -m homog.generate --config configs/experiments/X.yaml [--model] [--task]
   [--decoding] [--limit N] [--keep-cache] [--dry-run]`. Usage and compute units are logged to
   `<output_root>/usage.jsonl`.
+- Verify (CPU only, D-043): `python -m homog.verify --config X.yaml [--model] [--task]
+  [--decoding] [--limit N] [--workers N] [--recompute] [--dry-run]` writes verdict shards to
+  `<output_root>/verdicts/<run>/`, mirroring the generation units. Code runs against EvalPlus'
+  published harnesses in sandboxed subprocesses (D-041); MATH-500 uses our extraction plus
+  math-verify (D-042). Extraction failures are recorded apart from test failures.
+  `scripts/summarize_verdicts.py` prints counts and pass@k with bootstrap CIs (D-044).
+- Prompts: one `Prompt(id, task, text, metadata)` type; dataset order and ids (D-040).
 - Proposed run order under the budget: Q-009 in DECISIONS.md.
 
 ## Compute constraints (hard)
@@ -94,8 +101,9 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 
 ## Coding conventions
 
-- Python 3.11, `src/` layout, package `homog`. Exact pins in `requirements.txt` (local and Colab)
-  and `requirements-colab.txt` (adds vLLM). Add a dependency only with a pinned version.
+- Python 3.11, `src/` layout, package `homog`. Exact pins in `requirements-verify.txt` (CPU
+  stack), `requirements.txt` (includes it; local and Colab) and `requirements-colab.txt` (adds
+  vLLM). Add a dependency only with a pinned version.
 - Small typed modules with one job each; pure functions, with I/O at the edges. Prefer
   `dataclass`/pydantic models over loose dicts at module boundaries.
 - `ruff check .` and `ruff format .` clean (line length 100); `pytest` green before handing over.
@@ -104,8 +112,9 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   per-stage prompt format only in `configs/models.yaml`; datasets in `configs/datasets.yaml`;
   named decoders in `configs/decoding.yaml` (every sampling parameter explicit, D-033); prompt
   templates in `configs/prompts.yaml` (D-032, D-036); compute-unit rates in
-  `configs/compute.yaml`. No hard-coded paths: output root
-  comes from config or the `HOMOG_OUTPUT_ROOT` environment variable (Drive on Colab).
+  `configs/compute.yaml`; verifier settings in `configs/verify.yaml`. No hard-coded paths:
+  output root comes from config or the `HOMOG_OUTPUT_ROOT` environment variable (Drive on
+  Colab).
 - Seeds fixed in config and logged in every record.
 - Resumability: deterministic shard keys, atomic writes (write temp file, then rename), skip a
   unit of work if its shard is complete (listed in the unit's `manifest.json`, D-039).
@@ -123,10 +132,10 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 
 ```
 configs/      models.yaml, datasets.yaml, decoding.yaml, prompts.yaml, compute.yaml,
-              experiments/*.yaml
+              verify.yaml, experiments/*.yaml
 src/homog/    models/ generate/ tasks/ verify/ metrics/ analysis/
 scripts/      CLIs: verify_hub, generate (= python -m homog.generate), preview_inputs,
-              summarize_run
+              summarize_run, verify (= python -m homog.verify), summarize_verdicts
 notebooks/    Colab runners
 tests/        offline pytest suite
 paper/        related_work.md, drafts

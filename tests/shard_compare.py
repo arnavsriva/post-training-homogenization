@@ -7,6 +7,7 @@ import os
 import signal
 import subprocess
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 from homog.generate.records import VOLATILE_FIELDS
@@ -55,23 +56,27 @@ def run_and_kill(
     assert after <= done < total, f"killed with {done} of {total} shards done; not midway"
 
 
-def snapshot(root: Path) -> dict[str, object]:
-    """Every shard of every unit: records minus timing fields, and the per-token arrays."""
+def snapshot(root: Path, volatile: Iterable[str] = VOLATILE_FIELDS) -> dict[str, object]:
+    """Every shard of every unit: records minus volatile fields, and the per-token arrays."""
+    skip = set(volatile)
     out: dict[str, object] = {}
     for jsonl in sorted(root.rglob("shard_*.jsonl")):
         rel = str(jsonl.relative_to(root))
-        out[rel] = [
-            {k: v for k, v in r.items() if k not in VOLATILE_FIELDS} for r in read_jsonl(jsonl)
-        ]
+        out[rel] = [{k: v for k, v in r.items() if k not in skip} for r in read_jsonl(jsonl)]
         npz = jsonl.with_suffix(".npz")
         if npz.exists():
             out[rel + ":npz"] = {k: v.tobytes() for k, v in read_npz(npz).items()}
     return out
 
 
-def assert_same_and_complete(resumed: Path, clean: Path, per_unit: dict[str, int]) -> None:
+def assert_same_and_complete(
+    resumed: Path,
+    clean: Path,
+    per_unit: dict[str, int],
+    volatile: Iterable[str] = VOLATILE_FIELDS,
+) -> None:
     """Identical shards to an uninterrupted run, every sample exactly once, no temp files."""
-    a, b = snapshot(resumed), snapshot(clean)
+    a, b = snapshot(resumed, volatile), snapshot(clean, volatile)
     assert sorted(a) == sorted(b)
     for key in a:
         assert a[key] == b[key], f"{key} differs from the uninterrupted run"

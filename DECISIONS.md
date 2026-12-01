@@ -120,16 +120,32 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
 ### D-020 NoveltyBench source: `yimingzhang/novelty-bench`. ADOPTED (scoring is OPEN, Q-004)
 - Found by Hub search (the brief did not name a repo). Splits: `curated` (100 prompts) and
   `wildchat` (1,000 prompts), fields `id`, `prompt`. Open access, not gated.
+- Verified 2026-12-01 (D-040): the dataset card names `data/curated-*.parquet` "100 prompts
+  written for the benchmark" (NB-Curated) and `data/wildchat-*.parquet` "1,000 prompts from
+  real ChatGPT conversations" (NB-WildChat). At the pinned revision `8d78adfc3896`, both splits
+  equal the code repo's `data/curated.jsonl` and `data/wildchat-1k.jsonl` at commit
+  `64a23be6b18e` (same ids and prompts, same order). `curated` is the one we use. The repo's
+  `curated.jsonl` also has a `category` field (Factual Knowledge 28, Subjective Rankings &
+  Opinions 23, Creativity 20, Random Generation & Selection 15, Character & Entity Naming 7,
+  Product & Purchase Recommendations 7) that the Hub parquet lacks; not loaded (yet).
+- License, verified 2026-12-01: the repository is MIT (`LICENSE`, "Copyright (c) 2025 Yiming
+  Zhang"), and it contains `data/curated.jsonl`, so the curated prompts are covered by MIT.
+  The Hub card still has no license field.
 - License: the dataset card has **no license field**. The code repo
   github.com/novelty-bench/novelty-bench is MIT (GitHub API, 2026-11-28). The `wildchat` prompts
   come from WildChat, which has its own terms. **UNVERIFIED**: those terms; check before
   redistributing any wildchat prompt or generation.
 - Official protocol per the card: 10 samples per prompt, max_tokens 2048.
 
-### D-021 MATH-500 license. OPEN (low risk)
-- `HuggingFaceH4/MATH-500` has no license field on its card. **UNVERIFIED**: the upstream MATH
-  dataset license. We only evaluate on it and will not redistribute problems; confirm before
-  releasing generations that quote problems.
+### D-021 MATH-500 identity and license. ADOPTED (resolved 2026-12-01)
+- `HuggingFaceH4/MATH-500` has no license field on its card. Its card says it is the 500-problem
+  MATH subset OpenAI created for *Let's Verify Step by Step*.
+- Verified 2026-12-01: at the pinned revision `6e4ed1a2a79a`, `test.jsonl` equals
+  `prm800k/math_splits/test.jsonl` of github.com/openai/prm800k at commit `7ecc794703b2` (the
+  Git LFS object, sha256 `35dc41080a36...`): 500 rows, same `unique_id` order, and identical
+  `problem`, `answer`, `solution`, `subject` and `level` in every row.
+- License: openai/prm800k is MIT and hendrycks/math (the upstream MATH dataset) is MIT (GitHub
+  API, 2026-12-01). We still only evaluate on it.
 
 ### D-022 Dependency pins follow vLLM's. ADOPTED
 - Decision: `requirements.txt` pins torch 2.14.0 and transformers 5.22.2, the versions
@@ -521,6 +537,214 @@ Where it differs from D-032 to D-035, the spec wins and the older entries carry 
   - Required `--model/--task/--decoding` flags: the notebook runs whole experiments, and with
     vLLM the CLI already starts one subprocess per model.
 
+## B4. Decisions made while building the task loaders and verifiers (2026-12-01)
+
+The author's spec for this step: common prompt loaders with fixed order, stable ids and
+`--limit`; a sandboxed, parallel code verifier against the EvalPlus tests that logs extraction
+failures apart from test failures; a math verifier (math-verify or a sympy checker, justified);
+unbiased pass@k with bootstrap CIs; verification as its own resumable stage that runs on a Colab
+CPU runtime; hand-written correct, incorrect and unparseable tests for each task.
+
+### D-040 One `Prompt(id, task, text, metadata)` type for every task; loaders keep dataset order. ADOPTED
+- `homog.tasks.prompts.Prompt` replaces `TaskPrompt` everywhere (generation included): `id`,
+  `task`, `text`, `metadata` (strings), and a keyword-only `split`.
+- Order is the dataset's row order at the pinned revision; ids are the dataset's own
+  (`HumanEval/0`, `Mbpp/2`, MATH `unique_id`, `curated-0`). Nothing is sorted or renumbered, so
+  an id always names the same problem and the generation engine's subsets and shards are
+  unchanged.
+- Metadata now carries what verification needs:
+  - code: `entry_point`, `test` (the EvalPlus harness), `reference` (a complete reference
+    program), and `solution` (the few-shot exemplar, as before). MBPP+ rows have no entry-point
+    field, so it is read from the harness's last line (`assertion(<name>(*inp), ...)`, present
+    in all 378 tasks). MBPP+ `test_imports` (10 tasks: `import math`) are kept.
+  - math: `answer`, `subject`, `level`, `solution`.
+- `--limit`: `load_task_prompts(..., limit=N)` returns the first N prompts in dataset order,
+  and `python -m homog.tasks --task T [--split S] [--limit N] [--jsonl]` lists them.
+  `python -m homog.generate --limit N` and `python -m homog.verify --limit N` do the same for
+  pilots.
+- Datasets re-verified for this step: MATH-500 (D-021) and NoveltyBench (D-020).
+- Rejected: one type per task, which would push task branches into every stage. Also rejected:
+  storing tests outside the prompt, which would mean a second loader for the same rows.
+
+### D-041 Code verification: EvalPlus' published harnesses, run in a sandboxed subprocess per program. ADOPTED
+- **Tests.** The `test` field of the pinned `evalplus/humanevalplus` and `evalplus/mbppplus` Hub
+  datasets is EvalPlus' executable harness: base plus extra inputs, expected outputs, and
+  EvalPlus' `assertion` helper (exact match, or a float tolerance). HumanEval+ defines
+  `check(candidate)` and we append `check(<entry_point>)`; MBPP+ calls the entry point itself.
+  Nine tasks compute expected values at test time with a `ref_func` (HumanEval/14, 15, 83,
+  100, 130, 139; MBPP 88, 255, 630).
+- **One patch.** The published HumanEval/32 (`find_zero`) check line is
+  `assert _poly(*candidate(*inp), inp) <= 0.0001`. It unpacks the returned float and swaps the
+  arguments, so even the reference solution fails. It is replaced with
+  `assert abs(_poly(*inp, candidate(*inp))) <= 0.0001`, EvalPlus' own `find_zero` rule. A
+  patch that no longer matches raises, so a dataset revision change cannot pass silently.
+- **Reference check per machine.** Before a task's samples are judged, its reference solution
+  runs through the same sandbox. Every verdict records `reference_ok`, and pass@k leaves out
+  prompts whose reference fails on the verifying machine. Locally (macOS arm64), 541 of 542
+  references pass with the patch. The exception is Mbpp/590 (`polar_rect`): its expected
+  nested floats differ from macOS's libm in the last digit, and exact comparison fails
+  (OBSERVATIONS 2026-12-01). On Linux, the network test requires all 542 to pass; that test
+  has not run on Linux yet.
+- **Timeouts.** One wall-clock limit per program: clamp(4 x the reference's wall time on the
+  same machine, 4 s, 60 s) (`configs/verify.yaml`). This is in the spirit of EvalPlus'
+  ground-truth time limits, but for the whole suite rather than per input. Reference wall
+  times locally: median 0.08 s, p95 0.14 s, max 7.4 to 7.6 s (Mbpp/599).
+- **Sandbox** (`homog.verify.sandbox`, `_sandbox_child.py`). Code never runs in the main
+  process. Each program gets:
+  - a fresh `python -s -P` in a fresh temp directory, in its own session, killed as a group
+    at the timeout;
+  - RLIMIT_CPU and a watchdog thread, so an orphan also stops;
+  - RLIMIT_AS of 4 GB, on Linux only (macOS does not enforce it; every verdict records
+    `memory_limit_enforced`);
+  - RLIMIT_FSIZE 16 MB, no core dumps;
+  - a scrubbed environment: PYTHONHASHSEED=0 (set iteration order, and so verdicts,
+    reproducible), single-threaded BLAS, HOME/TMPDIR inside the temp dir;
+  - stdout discarded;
+  - HumanEval's reliability guard (os.kill, os.system, shutil.rmtree, subprocess.Popen, ...
+    set to None).
+
+  The solution and the harness run in separate namespaces: the harness sees the solution's
+  names, but its `assertion`, `inputs` and `ref_func` never replace the solution's globals. A
+  result file carries a per-run nonce, so a program that exits early cannot pass. This guards
+  against accidents, not an adversary (no network or filesystem isolation).
+- **Parallelism.** A thread pool of `--workers` (default: CPU count) waiting on subprocesses.
+  Identical programs for the same problem run once per process and are reused (`cache_hit`).
+- **Extraction** (`homog.verify.code_extract`, pure):
+  - Chat: the response is the assistant prefill plus the text. Its Python fenced blocks are
+    read, an unclosed last one included; with no fence, the response is read as bare code.
+  - Base few-shot: the prompt text plus the completion, as EvalPlus runs base models.
+  - Each candidate is cut to its longest parseable span of whole top-level statements, so a
+    truncated function is dropped rather than cut inside its body.
+  - The program is the entry point's definition from the last block that defines it, plus
+    everything it reaches by name: helpers, classes, constants, imports, from any block or from
+    the task prompt (lowest priority). This gives `from typing import List`, and helpers like
+    `poly`, when a response uses them without repeating them.
+  - Example calls, prints, asserts and `__main__` blocks are dropped. A function's local
+    variable does not pull in a same-named top-level statement.
+- **Failure taxonomy.** These are recorded separately, because the paper needs the distinction:
+  - Extraction failures (`status: extraction_failed`):
+    - `no_code`: no function definition at all;
+    - `syntax_error`: definitions that do not parse;
+    - `missing_entry_point`: parseable code under another name.
+  - Test failures (`status: fail`): `wrong_answer` (a harness assertion), `runtime_error`
+    (any other exception, including an assert inside the solution or SystemExit), `timeout`,
+    `memory`, `crashed` (died without a result).
+  - A truncated program that still parses is run, and its verdict carries `truncated`
+    (Q-001).
+- **Deviations from EvalPlus**, all small:
+  - one timeout per program, not per input;
+  - names from the task prompt are available to the solution;
+  - separate harness namespace;
+  - inputs are not deep-copied between candidate and `ref_func` calls (the published
+    harnesses do not do it either).
+- **Rejected:**
+  - The `evalplus` package (0.3.1). Its core requirements include the openai, anthropic and
+    google-generativeai SDKs, `transformers` and `datasets` (PyPI, 2026-12-01). It also
+    downloads its own data release instead of using our pinned revisions, and its checker runs
+    candidates in `multiprocessing` children of the evaluating process.
+  - Recomputing expected outputs locally from the canonical solutions, which is EvalPlus' own
+    way and avoids the Mbpp/590 platform issue. It needs the harness rewritten into inputs and
+    outputs; the per-machine reference check catches the same problem more simply.
+  - Counting truncated programs as extraction failures: it would hide a model that finishes
+    its function and then rambles past the budget.
+
+### D-042 Math verification: our answer extraction, then math-verify for equivalence. ADOPTED
+- **Extraction** (`homog.verify.math_answer`, pure):
+  1. The content of the last `\boxed{}` (also `\fbox{}` and `\boxed 5`), with balanced braces.
+     If the last box is unterminated (truncation), it gives no answer, rather than falling back
+     to an earlier, intermediate box.
+  2. Otherwise, the text after the last "the answer is", "final answer is" or "final answer:",
+     up to the end of its math span or sentence.
+  3. Nothing found is `no_answer`, an extraction failure.
+- **Equivalence** (`homog.verify.math_check`):
+  - First, an exact match after aggressive string normalization (`$`, `\left`/`\right`, spacing
+    commands, `\dfrac`, degrees, `%`, `\text{}`, whitespace). This path can only say "equal".
+  - Otherwise, math-verify 0.9.0 parses both answers wrapped in `\boxed{}`, with its LaTeX
+    extraction only, and compares them: symbolic and numeric equality (6-digit rounding),
+    sets, intervals, equations such as `x = 5` vs `5`, and matrices.
+- **Why math-verify over a sympy-based checker** (for example the PRM800K `grader.py`):
+  - It parses LaTeX with an ANTLR grammar (latex2sympy2_extended) and normalizes units,
+    percentages, `\text`, malformed operators and boxed answers, which we would otherwise
+    have to write and test ourselves.
+  - Its README reports the highest accuracy on MATH among the evaluators it compares (the
+    claim was not re-checked here).
+  - It is maintained (huggingface/Math-Verify, Apache-2.0).
+  - The PRM800K grader parses with `sympy.parsing.sympy_parser.parse_expr` (checked in its
+    source), which evaluates Python and is unsafe on model output. For the same reason we do
+    not use math-verify's plain-expression extraction, which also goes through `parse_expr`.
+- **Timeouts.** math-verify's own limits (5 s per parse and per comparison) use
+  `signal.alarm`, so checks run in the main thread of worker processes. `homog.verify.pool`
+  keeps persistent spawned workers and kills and replaces one whose check runs past 30 s. A
+  sympy computation stuck in C ignores the alarm. Such a check is `checker_error` (status
+  `fail`, counted separately). Identical (gold, answer) pairs are checked once per process.
+- **Validation.**
+  - All 500 MATH-500 reference solutions extract and verify (by the string path, since the
+    gold answers are copied from those solutions).
+  - The same answers with "+1" appended all fail.
+  - Hand-written equivalences pass: `\frac12` vs 0.5, `6 - 5i` vs `-5i+6`,
+    `x^2+7x+10` vs `(x+2)(x+5)`, `\text{(C)}` vs C.
+  - Non-equivalences fail: `[-2,7]` vs `(-2,7)`, `\pi` vs 3.14159.
+- **Pins:** math-verify 0.9.0, latex2sympy2_extended 1.11.0 (math-verify's exact
+  requirement), antlr4-python3-runtime 4.13.2, sympy 1.14.0 (torch's version). They are in
+  `requirements-verify.txt`.
+
+### D-043 Verification is its own resumable stage, CPU only, beside the generation tree. ADOPTED
+- **Command:** `python -m homog.verify --config X.yaml [--model] [--task] [--decoding]
+  [--limit N] [--workers N] [--recompute] [--dry-run]`. `scripts/verify.py` is a thin wrapper,
+  and `notebooks/colab_verify.ipynb` runs it on a CPU runtime. It imports neither torch nor
+  vLLM, and `requirements-verify.txt` installs only the CPU stack. `requirements.txt` now
+  includes that file, so each pin is written once.
+- **Layout:** each generation unit `<root>/<run>/<model>/<task>/<decoder>/` gets a verdict unit
+  at the same path under `<root>/verdicts/`. Verdict shard i holds one record per sample of
+  generation shard i, in order, with `generation_row`. `verdicts` is now a reserved experiment
+  name.
+- **Resume:** the same manifest code as generation (D-039): atomic writes, a shard is done only
+  if listed with its prompt ids and file sizes, and stale temp files are removed.
+  - Each verdict shard's manifest entry records the sha256 of the generation shard it judged.
+    A rewritten generation shard (a `--limit` shard later completed) is therefore judged
+    again.
+  - The unit fingerprint holds the verifier name, version and settings, the dataset revision
+    and split, and the generation fingerprint. A different fingerprint is refused;
+    `--recompute` deletes that unit's verdicts and redoes them (verdicts are cheap).
+  - Only generation shards the generation manifest lists as complete are read, one at a time,
+    so verification can follow a generation run that is still writing.
+  - A killed verification resumes to the same verdicts as an uninterrupted one (test).
+- **Verdict record** (`homog.verify.records.VerdictRecord`):
+  - the sample's identity (model, revision and SHA, lineage, stage and kind, task, split,
+    prompt id, format, decoder, sample index, seed);
+  - `finish_reason` and `truncated`;
+  - `status` (pass | fail | extraction_failed) and `outcome` (D-041, D-042);
+  - `extraction_method`, `extracted` (the program run, or the final answer: kept for RQ2's
+    strategy analysis), `expected`, `match`, `error`, `failed_test_index`, `reference_ok`,
+    `timeout_s`, `memory_limit_enforced`, `cache_hit`, `exec_wall_s`, platform and time.
+- **Scope:** NoveltyBench units are skipped (open-ended; scoring is Q-004).
+- **Usage log:** `<root>/usage.jsonl` gets one `verify` line per invocation (wall time, units,
+  verdicts, outcome counts, workers). There is no CPU rate in `compute.yaml`, so `est_units` is
+  null.
+- **Smoke run:** `smoke_cpu.yaml` `max_new_tokens` goes from 48 to 384. At 48 tokens every MATH
+  sample and 31 of 32 chat code samples were truncated, so verification could only show
+  extraction failures.
+- **Rejected:**
+  - Verdict files inside the generation unit directories: generation deletes stale temp files
+    in its units, and a verifier on another runtime could lose a file in flight.
+  - Verifying inside the generation job: that would spend GPU time on CPU work.
+
+### D-044 pass@k: the unbiased estimator per prompt, a percentile bootstrap over prompts. ADOPTED
+- **Estimator.** Per prompt with n samples and c passes, pass@k = 1 - C(n-c, k)/C(n, k), in
+  Chen et al.'s (2021) stable product form, for k = 1..16 (up to the smallest n).
+- **Aggregation.** A model's pass@k is the mean over prompts.
+- **CI.** The 95% percentile bootstrap over prompts: 10,000 resamples, a fixed seed, values in
+  `configs/verify.yaml`. Prompts are resampled and samples are not, since the estimator already
+  averages over them.
+- **What counts as a pass.** Only `status == pass`; extraction failures count as failures.
+  Prompts whose reference solution fails on the verifying machine are left out.
+- **Truncation** is not filtered here (Q-001: the proposal treats truncated samples as
+  failures, which the verdicts' `truncated` field allows).
+- `scripts/summarize_verdicts.py` prints the count table and pass@k with CIs.
+- Yang 2026's paired test for the RQ2 crossover is not part of this step.
+- **Rejected:** a normal-approximation CI. Pass@k is bounded and skewed near 0 and 1, which
+  is where small subsets and large k put it.
+
 ---
 
 ## C. Open questions that need the author (2026-11-28)
@@ -529,6 +753,9 @@ Where it differs from D-032 to D-035, the spec wins and the older entries carry 
   RL-Zero models were trained for long reasoning; some MATH-500 samples will hit the cap.
   Proposal: store `finish_reason`, report the truncation rate per model x task, and treat
   truncated samples as incorrect in pass@k but exclude them from strategy clustering.
+  Update 2026-12-01: verdicts carry `truncated`, and truncated code that still parses is
+  executed like any other (D-041), so either policy can be applied in analysis. pass@k
+  (D-044) does not yet apply the proposal; it needs the author's decision.
 - **Q-002 Prompt format for base models.** `Olmo-3-1025-7B` and `Llama-3.1-8B` have no chat
   template (verified: Ai2 removed `chat_template.jinja` from the Olmo base on 2025-12-03).
   The base -> SFT transition therefore changes both weights and prompt format. Options: a fixed

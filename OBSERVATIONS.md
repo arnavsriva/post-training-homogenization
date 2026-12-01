@@ -3,6 +3,53 @@
 Results and surprises, dated. No study results exist yet; entries are from Hub metadata, the
 literature check and pipeline smoke runs. Anything not checked first-hand is marked UNVERIFIED.
 
+## 2026-12-01: task loaders and verifiers (CPU smoke only; no study results yet)
+
+- **The EvalPlus harnesses on the Hub mostly hold, with two exceptions.** Running every
+  reference solution (HumanEval+ prompt + canonical solution, MBPP+ `code`) through its
+  published `test` harness on the laptop passes 540 of 542:
+  - HumanEval/32 (`find_zero`): the published check is broken. It raises `TypeError: Value
+    after * must be an iterable, not float` for the reference itself. Patched to EvalPlus'
+    own rule (D-041).
+  - Mbpp/590 (`polar_rect`): the output compares nested floats exactly, and this machine
+    (macOS arm64) computes 38.85387210404512 where the published expected value is
+    ...511. It is platform-dependent, so the verifier checks each reference on the verifying
+    machine and drops prompts whose reference fails. Whether it passes on Colab's Linux is
+    UNVERIFIED until the network test runs there.
+- **Reference runtimes** (whole suite, subprocess included, 8 parallel workers): median 0.08 s,
+  p95 0.14 s, max 7.4 to 7.6 s (Mbpp/599). With the default factor 4 and the 4 s floor, almost
+  every program gets a 4 s limit.
+- **MATH-500 on the Hub is byte-for-byte the PRM800K test split** (all 500 rows, every field),
+  and **NoveltyBench `curated` is the authors' `data/curated.jsonl`** (100 prompts, six
+  categories). All 500 MATH-500 reference solutions extract and verify. The gold answers are
+  copied from the solutions' last box, so this checks extraction, not the equivalence checker.
+- **Smoke verification table.** Qwen2.5-0.5B-Instruct; 2 prompts per task x k = 4 x 2 decoders
+  x 2 formats; 384 output tokens, raised from 48 (D-043). The model is a pipeline test, not a
+  result:
+
+  | format | task | samples | pass | fail | extraction failed | main failures |
+  |---|---|---|---|---|---|---|
+  | chat | HumanEval+ | 16 | 1 | 12 | 3 | 11 wrong answer, 3 syntax error (truncated) |
+  | chat | MBPP+ | 16 | 0 | 8 | 8 | 8 missing entry point |
+  | chat | MATH-500 | 16 | 3 | 4 | 9 | 9 no answer (all truncated) |
+  | base_fewshot | HumanEval+ | 16 | 0 | 15 | 1 | 14 wrong answer |
+  | base_fewshot | MBPP+ | 16 | 0 | 16 | 0 | 14 wrong answer, 2 runtime error |
+  | base_fewshot | MATH-500 | 16 | 2 | 12 | 2 | 12 wrong answer |
+
+  6 of 96 samples pass; 23 are extraction failures.
+- **The chat-vs-base gap in MBPP+ extraction failures is a naming effect.** All 8 chat MBPP+
+  extraction failures are Mbpp/608: in chat format the model names the function `bell_number`,
+  while the harness calls `bell_Number`, which the prompt's example assert shows. In the
+  few-shot completion format it keeps the given name. MBPP's irregular names will add
+  `missing_entry_point` failures that depend on the format, not the skill; report them apart
+  (this is why the taxonomy exists).
+- **Truncated samples can still carry an answer:** 6 of 16 base_fewshot MATH-500 samples hit
+  the 384-token limit after stating an answer, and were judged (all wrong). Truncation and
+  extraction failure are different things, which Q-001's policy must take into account.
+- **Verification is cheap.** The 96 smoke samples, including the reference checks, took about
+  3 s on 18 workers. A clean environment from `requirements-verify.txt` (no torch) with 2
+  workers gives identical verdicts, apart from timing fields.
+
 ## 2026-12-01: generation engine to the author's spec (CPU smoke only; no study results yet)
 
 - **Renormalized top-20 entropy also underestimates the exact entropy, and more so when the

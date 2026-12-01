@@ -104,9 +104,7 @@ def test_fewshot_exemplars_are_excluded_from_evaluation(tmp_path: Path) -> None:
     tasks = select_tasks(config(), REGS, Harness().services())
     math = tasks[("math500", "test")]
     shot_ids = set(PROMPTS.get("math500").base_fewshot.shot_ids)
-    assert len(math.prompts) == N_EVAL_PROMPTS and not shot_ids & {
-        p.prompt_id for p in math.prompts
-    }
+    assert len(math.prompts) == N_EVAL_PROMPTS and not shot_ids & {p.id for p in math.prompts}
     assert len(math.exemplars) == 3 and math.exemplars[0].response.startswith("solution of")
     novelty = tasks[("noveltybench", "curated")]
     assert novelty.dir_name == "noveltybench" and len(novelty.exemplars) == 3

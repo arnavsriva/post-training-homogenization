@@ -24,7 +24,7 @@ from homog.generate.runner import Services
 from homog.generate.types import GenRequest, GenSample
 from homog.generate.usage import DeviceInfo
 from homog.models.registry import DatasetEntry
-from homog.tasks.prompts import TaskPrompt
+from homog.tasks.prompts import Prompt
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = load_prompt_registry(REPO_ROOT / "configs" / "prompts.yaml")
@@ -79,15 +79,15 @@ class FakeBackend:
         self.closed = True
 
 
-def fake_prompts(entry: DatasetEntry, split: str | None) -> list[TaskPrompt]:
+def fake_prompts(entry: DatasetEntry, split: str | None) -> list[Prompt]:
     """N_EVAL_PROMPTS evaluation prompts plus the task's few-shot exemplar prompts."""
     s = split or entry.default_split or "test"
     shots = [
-        TaskPrompt(entry.task, s, sid, f"shot {sid}", {"solution": f"solution of {sid}"})
+        Prompt(sid, entry.task, f"shot {sid}", {"solution": f"solution of {sid}"}, split=s)
         for sid in PROMPTS.get(entry.task).base_fewshot.shot_ids
     ]
     regular = [
-        TaskPrompt(entry.task, s, f"{entry.task}-{i}", f"q{i}") for i in range(N_EVAL_PROMPTS)
+        Prompt(f"{entry.task}-{i}", entry.task, f"q{i}", split=s) for i in range(N_EVAL_PROMPTS)
     ]
     return shots[:1] + regular + shots[1:]  # exemplars mixed in, as in real data
 

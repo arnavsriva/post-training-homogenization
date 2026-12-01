@@ -8,7 +8,8 @@ import pytest
 from homog.models.registry import DatasetEntry
 from homog.tasks.loading import load_task_prompts, read_rows
 from homog.tasks.prompts import (
-    TaskPrompt,
+    Prompt,
+    first_n,
     mbppplus_prompt,
     parse_rows,
     select_subset,
@@ -24,19 +25,19 @@ def test_mbppplus_prompt_matches_evalplus_format_and_strips_urls() -> None:
         }
     ]
     (p,) = parse_rows("mbppplus", rows, "test")
-    assert p.prompt_id == "Mbpp/734"
-    assert p.prompt == '"""\nWrite a function. \nassert f([1,2,3]) == 20\n"""\n'
+    assert p.id == "Mbpp/734"
+    assert p.text == '"""\nWrite a function. \nassert f([1,2,3]) == 20\n"""\n'
     assert mbppplus_prompt("no url", "assert x") == '"""\nno url\nassert x\n"""\n'
 
 
 def test_reference_solutions_are_kept_for_fewshot_exemplars() -> None:
     row = {"task_id": "HumanEval/0", "prompt": "def f():\n", "entry_point": "f"}
     (he,) = parse_rows("humanevalplus", [{**row, "canonical_solution": "    return 1\n"}], "t")
-    assert he.meta["solution"] == "    return 1\n"
+    assert he.metadata["solution"] == "    return 1\n"
     mbpp = {"task_id": 2, "prompt": "Do it.", "test_list": ["assert f()"], "code": "def f(): 1"}
-    assert parse_rows("mbppplus", [mbpp], "test")[0].meta["solution"] == "def f(): 1"
+    assert parse_rows("mbppplus", [mbpp], "test")[0].metadata["solution"] == "def f(): 1"
     (no_solution,) = parse_rows("humanevalplus", [row], "t")
-    assert "solution" not in no_solution.meta
+    assert "solution" not in no_solution.metadata
 
 
 def test_other_parsers_keep_ids_and_metadata() -> None:
@@ -45,7 +46,7 @@ def test_other_parsers_keep_ids_and_metadata() -> None:
         [{"task_id": "HumanEval/0", "prompt": "def f():\n", "entry_point": "f"}],
         "test",
     )
-    assert (he.prompt_id, he.meta["entry_point"]) == ("HumanEval/0", "f")
+    assert (he.id, he.metadata["entry_point"]) == ("HumanEval/0", "f")
     (m,) = parse_rows(
         "math500",
         [
@@ -60,15 +61,15 @@ def test_other_parsers_keep_ids_and_metadata() -> None:
         ],
         "test",
     )
-    assert (m.prompt_id, m.prompt, m.meta["answer"], m.meta["level"]) == (
+    assert (m.id, m.text, m.metadata["answer"], m.metadata["level"]) == (
         "test/algebra/1.json",
         "1+1?",
         "2",
         "1",
     )
-    assert m.meta["solution"] == "So $\\boxed{2}$."
+    assert m.metadata["solution"] == "So $\\boxed{2}$."
     (nb,) = parse_rows("noveltybench", [{"id": "curated-0", "prompt": "Tell me"}], "curated")
-    assert (nb.prompt_id, nb.split) == ("curated-0", "curated")
+    assert (nb.id, nb.split) == ("curated-0", "curated")
 
 
 def test_duplicate_ids_and_unknown_tasks_are_rejected() -> None:
@@ -79,8 +80,8 @@ def test_duplicate_ids_and_unknown_tasks_are_rejected() -> None:
         parse_rows("gsm8k", [], "test")
 
 
-def _prompts(n: int) -> list[TaskPrompt]:
-    return [TaskPrompt("math500", "test", f"id{i}", f"q{i}") for i in range(n)]
+def _prompts(n: int) -> list[Prompt]:
+    return [Prompt(f"id{i}", "math500", f"q{i}", split="test") for i in range(n)]
 
 
 def test_select_subset_is_seeded_ordered_and_complete_when_unbounded() -> None:
@@ -121,7 +122,72 @@ def test_load_task_prompts_uses_pinned_revision_and_split(tmp_path: Path) -> Non
 
     (p,) = load_task_prompts(entry, "wildchat", download=fake_download)
     assert calls == [("org/nb", "w.parquet", "abc")]
-    assert (p.split, p.prompt_id) == ("wildchat", "w1")
+    assert (p.split, p.id) == ("wildchat", "w1")
     with pytest.raises(ValueError, match="unknown split"):
         entry.split_file("nope")
     assert entry.split_file(None) == ("curated", "c.parquet")
+
+
+def test_prompt_is_the_common_type_with_stable_fields() -> None:
+    p = Prompt("HumanEval/0", "humanevalplus", "def f():\n", {"entry_point": "f"}, split="test")
+    assert (p.id, p.task, p.text, p.metadata, p.split) == (
+        "HumanEval/0",
+        "humanevalplus",
+        "def f():\n",
+        {"entry_point": "f"},
+        "test",
+    )
+    with pytest.raises(TypeError):
+        Prompt("a", "t", "x", {}, "test")  # type: ignore[misc]  (split is keyword-only)
+
+
+def test_code_metadata_carries_harness_entry_point_and_reference() -> None:
+    harness = "def check(candidate):\n    pass\n"
+    (he,) = parse_rows(
+        "humanevalplus",
+        [
+            {
+                "task_id": "HumanEval/0",
+                "prompt": "def f():\n",
+                "entry_point": "f",
+                "canonical_solution": "    return 1\n",
+                "test": harness,
+            }
+        ],
+        "test",
+    )
+    assert he.metadata["test"] == harness
+    assert he.metadata["reference"] == "def f():\n    return 1\n"
+    mbpp_test = "inputs = [[1]]\nfor i, (inp, exp) in enumerate(zip(inputs, [1])):\n"
+    mbpp_test += "    assertion(bell_Number(*inp), exp, 0)\n"
+    row = {
+        "task_id": 608,
+        "prompt": "Find the bell number.",
+        "test_list": ["assert bell_Number(2) == 2"],
+        "code": "def bell_Number(n):\n    return n\n",
+        "test_imports": ["import math"],
+        "test": mbpp_test,
+    }
+    (m,) = parse_rows("mbppplus", [row], "test")
+    assert m.metadata["entry_point"] == "bell_Number"
+    assert m.metadata["test_imports"] == "import math"
+    assert m.metadata["reference"] == "import math\ndef bell_Number(n):\n    return n\n"
+
+
+def test_first_n_keeps_dataset_order_for_pilots(tmp_path: Path) -> None:
+    ps = _prompts(5)
+    assert first_n(ps, 2) == ps[:2] and first_n(ps, None) == ps and first_n(ps, 99) == ps
+    with pytest.raises(ValueError):
+        first_n(ps, 0)
+    ids = [f"curated-{i}" for i in range(4)]
+    pq.write_table(pa.table({"id": ids, "prompt": ["x"] * 4}), tmp_path / "c.parquet")
+    entry = DatasetEntry(
+        task="noveltybench",
+        repo_id="org/nb",
+        domain="open_ended",
+        revision="abc",
+        default_split="curated",
+        files={"curated": "c.parquet"},
+    )
+    got = load_task_prompts(entry, None, download=lambda r, f, v: str(tmp_path / f), limit=3)
+    assert [p.id for p in got] == ids[:3]

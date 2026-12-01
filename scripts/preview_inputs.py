@@ -57,9 +57,9 @@ def main(argv: list[str] | None = None) -> int:
                     f"{len(longest.token_ids)} tokens (max_tokens {longest.max_tokens})"
                 )
                 for p in td.prompts[: args.n]:
-                    e = enc[p.prompt_id]
+                    e = enc[p.id]
                     lines += [
-                        f"=== {td.dir_name} {p.prompt_id}: {len(e.token_ids)} input tokens, "
+                        f"=== {td.dir_name} {p.id}: {len(e.token_ids)} input tokens, "
                         f"max_tokens {e.max_tokens}, stop {list(e.model_input.stop)!r}",
                         e.model_input.text + "<<<END OF INPUT>>>",
                         "",

@@ -18,9 +18,10 @@ CLAUDE.md            project brief + coding conventions (read first)
 DECISIONS.md         every design decision, dated, with rejected alternatives; Hub snapshot
 OBSERVATIONS.md      results and surprises
 configs/             models.yaml (lineages, pinned SHAs), datasets.yaml, decoding.yaml,
-                     prompts.yaml, compute.yaml, experiments/
+                     prompts.yaml, compute.yaml, verify.yaml, experiments/
 src/homog/           models/ generate/ tasks/ verify/ metrics/ analysis/
-scripts/             thin CLIs (verify_hub, generate, preview_inputs, summarize_run)
+scripts/             thin CLIs (verify_hub, generate, preview_inputs, summarize_run,
+                     verify, summarize_verdicts)
 notebooks/           Colab runners
 tests/               offline pytest suite
 paper/               related_work.md, drafts
@@ -44,7 +45,8 @@ uv pip install --python .venv/bin/python -r requirements.txt -e .
 
 Install `requirements-colab.txt` (core pins plus `vllm==0.34.0`) and point `HOMOG_OUTPUT_ROOT`
 at a Google Drive folder. vLLM's compatibility with Colab's current CUDA/Python is not yet
-verified (D-022).
+verified (D-022). Verification needs only `requirements-verify.txt` (no torch, no vLLM), so it
+runs on a CPU runtime (`notebooks/colab_verify.ipynb`).
 
 ## Generate samples
 
@@ -85,10 +87,42 @@ Summarize a run (output lengths, truncation rate, tokens/s):
 
 On Colab, open `notebooks/colab_generate.ipynb`. It mounts Drive, installs
 `requirements-colab.txt`, sets `HOMOG_OUTPUT_ROOT` and runs the same CLI. The real CPU model
-tests (Qwen end to end, and a run killed midway and resumed) are opt-in:
+tests (Qwen end to end, and a run killed midway and resumed) and the verifier tests on the
+real datasets (every reference solution passes its harness, every MATH-500 reference solution
+verifies) are opt-in:
 
 ```bash
 .venv/bin/pytest -m network
+```
+
+## Verify samples
+
+Code samples (HumanEval+, MBPP+) run against EvalPlus' tests in sandboxed subprocesses; MATH-500
+answers are extracted and checked with math-verify; NoveltyBench is not verified (Q-004).
+Settings are in `configs/verify.yaml` (D-041 to D-044).
+
+```bash
+.venv/bin/python -m homog.verify --config configs/experiments/smoke_cpu.yaml --output-root outputs/generations
+```
+
+Same filters as generation (`--model`, `--task`, `--decoding`, `--limit N`), plus `--workers N`
+(default: all cores), `--dry-run` and `--recompute` (redo units verified with other settings).
+Verdicts go to `<output_root>/verdicts/<run name>/`, mirroring the generation units: verdict
+shard i judges generation shard i, sample by sample, and resumes the same way. Each verdict
+has a `status` (pass, fail, extraction_failed) and an `outcome` (wrong_answer, runtime_error,
+timeout, memory, crashed, checker_error; or no_code, syntax_error, missing_entry_point,
+no_answer), plus `truncated`, the extracted program or answer, and whether the task's reference
+solution passed on this machine. Counts and pass@k (unbiased estimator, bootstrap 95% CIs over
+prompts):
+
+```bash
+.venv/bin/python scripts/summarize_verdicts.py --verdict-dir outputs/generations/verdicts/smoke_cpu --ks 1 4
+```
+
+List a task's prompts in their fixed order (stable ids), e.g. for a pilot:
+
+```bash
+.venv/bin/python -m homog.tasks --task math500 --limit 5
 ```
 
 ## Check the Hub
