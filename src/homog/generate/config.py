@@ -75,17 +75,52 @@ class ChatFormat(_Strict):
     _check_user = field_validator("user")(_one_placeholder)
 
 
-class PlainFormat(_Strict):
+class Shot(_Strict):
+    """One inline few-shot exemplar, for tasks whose data has no reference responses."""
+
+    prompt: str
+    response: str
+
+
+class BaseFewshotFormat(_Strict):
+    """Fixed few-shot completion format for checkpoints without a chat template (D-036).
+
+    The input is: exemplar_1 + separator + ... + exemplar_n + separator + query, where
+    exemplar = fill(template, shot prompt) + response_prefix + shot response (blank lines at
+    either end removed) and query = fill(template, task prompt). Exemplars come either from the
+    task's own data (`shot_ids`, using the reference solution; those prompts are then excluded
+    from evaluation for every model) or inline (`shots`).
+    """
+
     template: str
+    response_prefix: str = ""
+    separator: str = "\n\n"
+    shot_ids: tuple[str, ...] = ()
+    shots: tuple[Shot, ...] = ()
     strip_prompt: bool = False
     stop: tuple[str, ...] = ()
 
     _check_template = field_validator("template")(_one_placeholder)
 
+    @model_validator(mode="after")
+    def _one_shot_source(self) -> BaseFewshotFormat:
+        if self.shot_ids and self.shots:
+            raise ValueError("give `shot_ids` (from the dataset) or inline `shots`, not both")
+        if len(set(self.shot_ids)) != len(self.shot_ids):
+            raise ValueError("duplicate shot_ids")
+        return self
+
+    @property
+    def n_shots(self) -> int:
+        return len(self.shot_ids) or len(self.shots)
+
 
 class TaskFormats(_Strict):
     chat: ChatFormat
-    plain: PlainFormat
+    base_fewshot: BaseFewshotFormat
+
+    def spec(self, prompt_format: PromptFormat) -> ChatFormat | BaseFewshotFormat:
+        return self.chat if prompt_format == "chat" else self.base_fewshot
 
 
 class PromptRegistry(_Strict):
@@ -111,7 +146,11 @@ class ModelRef(_Strict):
     stage: str | None = None
     checkpoint: str | None = None  # branch name, e.g. "step_050"
     series_model_id: str | None = None  # needed only when a lineage has several series
-    prompt_format: PromptFormat | None = None  # override the registry (format ablation, Q-002)
+    # Run in this format instead of the registry's (rarely needed; see base_format_control).
+    prompt_format: PromptFormat | None = None
+    # Control for the format confound (D-036): also run this chat checkpoint in the
+    # base_fewshot format, as a second set of units next to its native-format units.
+    base_format_control: bool = False
 
     @model_validator(mode="after")
     def _stage_xor_checkpoint(self) -> ModelRef:
@@ -148,14 +187,27 @@ class ExperimentConfig(_Strict):
     k: int = Field(gt=0)
     max_new_tokens: int | None = Field(default=None, gt=0)  # None: up to max_model_len
     max_model_len: int = Field(default=4096, gt=0)
-    shard_size: int = Field(gt=0)  # prompts per shard
+    shard_size: int = Field(default=50, gt=0)  # prompts per shard
     entropy_topk: int = Field(default=20, ge=0, le=20)  # 0 disables entropy (Q-003)
+    # Share of generated tokens whose renormalized top-k entropy exceeds this (nats, D-038).
+    entropy_threshold: float = Field(default=1.0, gt=0.0)
+    # Keep each model's HF cache after its jobs finish (Colab disk is small; D-039).
+    keep_hf_cache: bool = False
     decoders: tuple[str, ...]
     models: tuple[ModelRef, ...]
     tasks: tuple[TaskRef, ...]
     output_root: str | None = None
     vllm: VllmOptions = VllmOptions()
     transformers: TransformersOptions = TransformersOptions()
+
+    @model_validator(mode="after")
+    def _unique_models(self) -> ExperimentConfig:
+        keys = [(m.lineage, m.stage, m.checkpoint, m.series_model_id) for m in self.models]
+        if len(set(keys)) != len(keys):
+            raise ValueError("a model is listed twice; use base_format_control for a format run")
+        if len(set(self.decoders)) != len(self.decoders):
+            raise ValueError("a decoder is listed twice")
+        return self
 
 
 def load_experiment(path: Path) -> ExperimentConfig:

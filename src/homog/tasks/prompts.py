@@ -18,7 +18,12 @@ class TaskPrompt:
     split: str
     prompt_id: str
     prompt: str  # the task text substituted into a prompt template
+    # e.g. "solution": the dataset's reference solution, used for few-shot exemplars (D-036)
     meta: Mapping[str, str] = field(default_factory=dict)
+
+
+def _solution(row: Mapping[str, Any], key: str) -> dict[str, str]:
+    return {"solution": str(row[key])} if row.get(key) is not None else {}
 
 
 def parse_humanevalplus(rows: Iterable[Mapping[str, Any]], split: str) -> list[TaskPrompt]:
@@ -29,7 +34,7 @@ def parse_humanevalplus(rows: Iterable[Mapping[str, Any]], split: str) -> list[T
             split=split,
             prompt_id=str(r["task_id"]),
             prompt=str(r["prompt"]),
-            meta={"entry_point": str(r["entry_point"])},
+            meta={"entry_point": str(r["entry_point"]), **_solution(r, "canonical_solution")},
         )
         for r in rows
     ]
@@ -55,6 +60,7 @@ def parse_mbppplus(rows: Iterable[Mapping[str, Any]], split: str) -> list[TaskPr
                 split=split,
                 prompt_id=f"Mbpp/{r['task_id']}",  # EvalPlus task id
                 prompt=mbppplus_prompt(str(r["prompt"]), str(tests[0])),
+                meta=_solution(r, "code"),
             )
         )
     return out
@@ -71,6 +77,7 @@ def parse_math500(rows: Iterable[Mapping[str, Any]], split: str) -> list[TaskPro
                 "answer": str(r["answer"]),
                 "subject": str(r["subject"]),
                 "level": str(r["level"]),
+                **_solution(r, "solution"),
             },
         )
         for r in rows

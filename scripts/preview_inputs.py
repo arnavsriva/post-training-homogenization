@@ -17,8 +17,8 @@ import sys
 from pathlib import Path
 
 from homog.generate.config import load_experiment
-from homog.generate.plan import max_tokens_for, resolve_model
-from homog.generate.runner import default_services, encode_inputs, load_registries, select_prompts
+from homog.generate.plan import resolve_model
+from homog.generate.runner import default_services, encode_inputs, load_registries, select_tasks
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,33 +37,37 @@ def main(argv: list[str] | None = None) -> int:
     config = load_experiment(args.experiment)
     regs = load_registries(args.config_dir)
     services = default_services(config)
-    prompts = select_prompts(config, regs, services)
+    tasks = select_tasks(config, regs, services)
     for ref in config.models:
         spec = resolve_model(ref, regs.models)
         sha = services.resolve_sha(spec.model_id, spec.revision)
         encoder = services.make_encoder(spec.model_id, sha)
-        lines = [
-            f"model: {spec.model_id}@{spec.revision} (sha {sha})",
-            f"lineage/stage: {spec.lineage}/{spec.stage}  prompt_format: {spec.prompt_format}",
-            f"stop_token_ids: {list(encoder.stop_token_ids)}",
-            "",
-        ]
-        for (task, split), task_prompts in prompts.items():
-            shown = task_prompts[: args.n]
-            enc = encode_inputs(spec, encoder, regs, task, shown)
-            for p in shown:
-                e = enc[p.prompt_id]
-                lines += [
-                    f"=== {task}-{split} {p.prompt_id}: {len(e.token_ids)} input tokens, "
-                    f"max_tokens {max_tokens_for(len(e.token_ids), config)}, "
-                    f"stop {list(e.model_input.stop)!r}",
-                    e.model_input.text + "<<<END OF INPUT>>>",
-                    "",
-                ]
-        out = args.out / f"{spec.slug}.txt"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text("\n".join(lines), encoding="utf-8")
-        print(f"wrote {out}")
+        for fmt in spec.formats:
+            lines = [
+                f"model: {spec.model_id}@{spec.revision} (sha {sha})",
+                f"lineage/stage: {spec.lineage}/{spec.stage} ({spec.kind})  prompt_format: {fmt}",
+                f"stop_token_ids: {list(encoder.stop_token_ids)}",
+                "",
+            ]
+            for td in tasks.values():
+                enc = encode_inputs(spec, fmt, encoder, regs, td, config)
+                longest = max(enc.values(), key=lambda e: len(e.token_ids))
+                lines.append(
+                    f"### {td.dir_name}: {len(td.prompts)} prompts, longest input "
+                    f"{len(longest.token_ids)} tokens (max_tokens {longest.max_tokens})"
+                )
+                for p in td.prompts[: args.n]:
+                    e = enc[p.prompt_id]
+                    lines += [
+                        f"=== {td.dir_name} {p.prompt_id}: {len(e.token_ids)} input tokens, "
+                        f"max_tokens {e.max_tokens}, stop {list(e.model_input.stop)!r}",
+                        e.model_input.text + "<<<END OF INPUT>>>",
+                        "",
+                    ]
+            out = args.out / f"{spec.slug_for(fmt)}.txt"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text("\n".join(lines), encoding="utf-8")
+            print(f"wrote {out}")
     return 0
 
 

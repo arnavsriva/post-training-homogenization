@@ -1,0 +1,134 @@
+"""Throughput and compute-unit logging to <output_root>/usage.jsonl (D-039).
+
+The GPU is identified with `nvidia-smi`, not torch: initialising CUDA in the process that later
+starts vLLM would hold GPU memory that vLLM's gpu_memory_utilization expects to be free.
+Compute-unit rates per GPU come from configs/compute.yaml. The estimate covers model loading
+and generation only; Colab bills the whole session (setup, idle time), so the true cost is
+higher.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, field_validator
+
+USAGE_FILE = "usage.jsonl"
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class GpuRate(_Strict):
+    pattern: str  # regex, matched case-insensitively against the GPU name
+    units_per_hour: float
+
+    @field_validator("pattern")
+    @classmethod
+    def _compiles(cls, v: str) -> str:
+        re.compile(v)
+        return v
+
+
+class ComputeRates(_Strict):
+    source: str
+    gpus: tuple[GpuRate, ...]
+
+    def units_per_hour(self, gpu_name: str | None) -> float | None:
+        """Rate of the first pattern that matches; None for an unknown GPU or no GPU."""
+        if not gpu_name:
+            return None
+        for rate in self.gpus:
+            if re.search(rate.pattern, gpu_name, re.IGNORECASE):
+                return rate.units_per_hour
+        return None
+
+
+def load_compute_rates(path: Path) -> ComputeRates:
+    with path.open(encoding="utf-8") as fh:
+        return ComputeRates.model_validate(yaml.safe_load(fh))
+
+
+@dataclass(frozen=True)
+class DeviceInfo:
+    gpu_name: str | None  # None: no NVIDIA GPU visible
+    gpu_memory_mib: int | None
+    hostname: str
+
+
+def detect_device() -> DeviceInfo:
+    """First GPU's name and memory from nvidia-smi, if present."""
+    host = os.uname().nodename
+    exe = shutil.which("nvidia-smi")
+    if exe is None:
+        return DeviceInfo(None, None, host)
+    try:
+        out = subprocess.run(
+            [exe, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return DeviceInfo(None, None, host)
+    first = out.strip().splitlines()[0] if out.strip() else ""
+    name, _, mem = first.partition(",")
+    return DeviceInfo(name.strip() or None, int(mem) if mem.strip().isdigit() else None, host)
+
+
+def estimate_units(wall_s: float, units_per_hour: float | None) -> float | None:
+    return None if units_per_hour is None else wall_s / 3600.0 * units_per_hour
+
+
+class UsageLog:
+    """Appends one JSON line per event; a reader skips a torn last line after a crash."""
+
+    def __init__(self, path: Path, device: DeviceInfo, rates: ComputeRates | None) -> None:
+        self.path = path
+        self.device = device
+        self.units_per_hour = rates.units_per_hour(device.gpu_name) if rates else None
+
+    def log(self, event: str, wall_s: float, **fields: Any) -> dict[str, Any]:
+        row = {
+            "event": event,
+            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            "wall_s": wall_s,
+            "gpu_name": self.device.gpu_name,
+            "gpu_memory_mib": self.device.gpu_memory_mib,
+            "hostname": self.device.hostname,
+            "units_per_hour": self.units_per_hour,
+            "est_units": estimate_units(wall_s, self.units_per_hour),
+            **fields,
+        }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        return row
+
+
+def read_usage(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    if not path.exists():
+        return rows
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # torn line from a killed session
+        if isinstance(row, Mapping):
+            rows.append(dict(row))
+    return rows

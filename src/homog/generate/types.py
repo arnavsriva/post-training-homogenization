@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from homog.generate.entropy import EntropySummary
+from homog.generate.entropy import TokenStats
 
 
 @dataclass(frozen=True)
@@ -23,7 +23,7 @@ class GenRequest:
     seed: int
     stop: tuple[str, ...]
     stop_token_ids: tuple[int, ...]
-    logprobs_topk: int  # 0 disables the entropy summary
+    logprobs_topk: int  # 0: no log-probs, so no token stats
 
 
 @dataclass(frozen=True)
@@ -32,7 +32,7 @@ class GenSample:
     n_tokens: int  # generated token ids, including a final EOS token if one was sampled
     finish_reason: str  # "stop" (EOS or stop string) or "length"
     stop_reason: str | int | None  # the stop string or stop token id, when known
-    entropy: EntropySummary | None
+    token_stats: TokenStats | None  # per-position entropy etc.; None if logprobs_topk is 0
 
 
 class Backend(Protocol):

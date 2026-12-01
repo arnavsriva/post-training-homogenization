@@ -3,6 +3,31 @@
 Results and surprises, dated. No study results exist yet; entries are from Hub metadata, the
 literature check and pipeline smoke runs. Anything not checked first-hand is marked UNVERIFIED.
 
+## 2026-12-01: generation engine to the author's spec (CPU smoke only; no study results yet)
+
+- **Renormalized top-20 entropy also underestimates the exact entropy, and more so when the
+  model is less certain.** CPU smoke run (Qwen2.5-0.5B-Instruct, 4 tasks x 2 prompts x 2
+  decoders x k = 4, both formats, 48 tokens; 5,854 generated tokens):
+  - chat: mean 0.494 nats renormalized, 0.563 exact, 0.484 truncated; mean tail mass 1.0%.
+  - base_fewshot: 0.841 renormalized, 1.054 exact, 0.799 truncated; mean tail mass 3.3%.
+  - Per token, renormalized minus exact has mean -0.14, 5th percentile -0.84, 95th percentile
+    0.00. One sample's mean is off by 1.56 nats.
+  The bias compresses differences between flat and peaked distributions (D-038). Check it on
+  the 7B models before relying on it for RQ3.
+- **The same instruct model is much less certain in the few-shot completion format:** share of
+  tokens above 1 nat 0.20 in chat vs 0.37 in base_fewshot (exact entropy 0.56 vs 1.05). That
+  is the size of effect the format control (D-036) exists to measure; here it is one 0.5B model
+  and 48 tokens, so it says nothing yet about Olmo or Tulu.
+- **Few-shot inputs fit, but they shrink the output budget on MATH-500** (Olmo 3 and Llama 3.1
+  tokenizers): the longest base_fewshot inputs are HumanEval+ 824, MBPP+ 395, MATH-500 1,680
+  and NoveltyBench 158 tokens, against 470, 213, 807 and 85 for Olmo 3 Instruct chat (Q-012).
+- **Publisher-recommended decoding** (pinned cards and `generation_config.json`): Olmo 3
+  Instruct/Think T 0.6 / top_p 0.95; Tulu 3 and Llama 3.1 8B T 0.6 / top_p 0.9; Olmo 3 base and
+  all RL-Zero models recommend nothing. Tulu 3's card lists "Generation Temperature: 1.0", but
+  that is a PPO training setting (D-037).
+- The smoke run took 2 min 14 s on the laptop CPU (130 s of generation at 45 tok/s). The
+  usage log recorded no GPU and therefore `est_units: null`, as designed.
+
 ## 2026-11-30: generation pipeline built (CPU smoke only; no study results yet)
 
 - **CPU smoke run works end to end** (Qwen2.5-0.5B-Instruct, transformers backend, 4 tasks x 2

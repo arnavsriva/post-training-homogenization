@@ -4,12 +4,12 @@ Stage-wise attribution of homogenization in open post-training pipelines (ACL 20
 "Homogenization and Knowledge Collapse in LLMs"). Inference-only: we sample public checkpoints of
 the Olmo 3 and Tulu 3 pipelines and measure where output diversity is lost.
 
-> **Status (2026-11-30):** the repo scaffold and Hub verification are done. Karouzos et al. (2026,
+> **Status (2026-12-01):** the repo scaffold and Hub verification are done. Karouzos et al. (2026,
 > arXiv 2604.16027) already did stage-wise attribution on Olmo 3 7B. The paper is reframed around
 > the gaps they leave: RL dynamics on step checkpoints, per-stage decoder recovery, and the
 > correct-strategy -> pass@k crossover link. Stage attribution becomes a replication on Olmo 3 and
-> Tulu 3 (`DECISIONS.md` D-031). The generation pipeline is built and tested on CPU (D-032 to
-> D-035); the first Colab throughput run is next (Q-009).
+> Tulu 3 (`DECISIONS.md` D-031). The generation engine is built and tested on CPU (D-032 to
+> D-039); the first Colab throughput run is next (Q-009).
 
 ## Layout
 
@@ -18,7 +18,7 @@ CLAUDE.md            project brief + coding conventions (read first)
 DECISIONS.md         every design decision, dated, with rejected alternatives; Hub snapshot
 OBSERVATIONS.md      results and surprises
 configs/             models.yaml (lineages, pinned SHAs), datasets.yaml, decoding.yaml,
-                     prompts.yaml, experiments/
+                     prompts.yaml, compute.yaml, experiments/
 src/homog/           models/ generate/ tasks/ verify/ metrics/ analysis/
 scripts/             thin CLIs (verify_hub, generate, preview_inputs, summarize_run)
 notebooks/           Colab runners
@@ -50,13 +50,26 @@ verified (D-022).
 
 Experiments are YAML files in `configs/experiments/`. Models, datasets, decoders and prompt
 formats come from `configs/models.yaml`, `datasets.yaml`, `decoding.yaml` and `prompts.yaml`.
-Runs resume: complete shards are skipped, so re-running a finished experiment does nothing.
-
-CPU smoke test (transformers backend, Qwen2.5-0.5B-Instruct):
+Chat checkpoints use their own chat template; base models use a fixed 3-shot completion format,
+and `base_format_control: true` on a model entry also runs a chat checkpoint in that format
+(D-036).
 
 ```bash
-.venv/bin/python scripts/generate.py --experiment configs/experiments/smoke_cpu.yaml --output-root outputs/generations
+.venv/bin/python -m homog.generate --config configs/experiments/smoke_cpu.yaml --output-root outputs/generations
 ```
+
+Optional, repeatable filters: `--model` (`<repo>@<rev>` as `--dry-run` prints it, or
+`lineage/stage`), `--task`, `--decoding`; `--limit N` runs the first N prompts per task, and a
+later full run extends the same shards. `--dry-run` lists pending shards without loading
+anything. Runs resume: complete shards are skipped, so re-running a finished experiment does
+nothing. Each model's HF cache is deleted after its jobs finish unless `--keep-cache` is given
+(or `keep_hf_cache: true` in the YAML).
+
+Output, under `<output_root>/<run name>/<model>@<rev>[~format]/<task>/<decoder>/`:
+`shard_0000.jsonl` (one record per sample, 50 prompts per shard), `shard_0000.npz` (per-token
+entropy arrays, float16) and `manifest.json` (settings fingerprint and the completed shards).
+Throughput, GPU and estimated Colab compute units are appended to `<output_root>/usage.jsonl`
+(rates in `configs/compute.yaml`).
 
 Check the exact model inputs of an experiment without loading weights (tokenizers only):
 
@@ -71,8 +84,12 @@ Summarize a run (output lengths, truncation rate, tokens/s):
 ```
 
 On Colab, open `notebooks/colab_generate.ipynb`. It mounts Drive, installs
-`requirements-colab.txt`, sets `HOMOG_OUTPUT_ROOT` and runs the same scripts. The real CPU
-model test is opt-in: `.venv/bin/pytest -m network`.
+`requirements-colab.txt`, sets `HOMOG_OUTPUT_ROOT` and runs the same CLI. The real CPU model
+tests (Qwen end to end, and a run killed midway and resumed) are opt-in:
+
+```bash
+.venv/bin/pytest -m network
+```
 
 ## Check the Hub
 

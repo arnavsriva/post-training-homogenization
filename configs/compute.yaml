@@ -1,0 +1,9 @@
+# Colab compute-unit burn rates used for the estimate in <output_root>/usage.jsonl (D-039).
+# Patterns are regexes matched case-insensitively against the nvidia-smi GPU name
+# (e.g. "NVIDIA L4", "NVIDIA A100-SXM4-40GB"); the first match wins. An unknown GPU logs
+# est_units: null rather than a guess. Update the rates here if Colab changes them.
+source: "rates given by the author on 2026-12-01; not checked against Colab's pricing page (UNVERIFIED)"
+gpus:
+  - {pattern: "\\bL4\\b", units_per_hour: 1.71}
+  - {pattern: "A100.*40\\s*GB", units_per_hour: 5.4}
+  - {pattern: "A100.*80\\s*GB", units_per_hour: 7.5}

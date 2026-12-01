@@ -1,14 +1,16 @@
 # Q-009 step 1: measure real vLLM throughput, output lengths and truncation on Colab before
 # the main runs, to replace Q-006's assumed numbers. One model, 32 prompts per task, both
 # decoders, full 4096-token budget (max_new_tokens null = up to max_model_len, Q-001).
+# Throughput, wall time, GPU and estimated compute units go to <output_root>/usage.jsonl.
 name: throughput_olmo_instruct
 backend: vllm
 seed: 20261130
 k: 16
 max_new_tokens: null
 max_model_len: 4096
-shard_size: 32
+shard_size: 50
 entropy_topk: 20
+entropy_threshold: 1.0
 decoders: [native, deployed]
 models:
   - {lineage: olmo3_7b_instruct, stage: rlvr}

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 
 from homog.generate.entropy import EntropySummary
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class _Strict(BaseModel):
@@ -34,6 +34,10 @@ class TimingRecord(_Strict):
     model_load_s: float
 
 
+# Fields that legitimately differ between two runs of the same unit (used by the resume tests).
+VOLATILE_FIELDS = frozenset({"timing", "created_at"})
+
+
 class GenerationRecord(_Strict):
     schema_version: int = SCHEMA_VERSION
     experiment: str
@@ -44,13 +48,15 @@ class GenerationRecord(_Strict):
     resolved_sha: str  # commit actually loaded
     lineage: str
     stage: str
+    stage_kind: str  # base | sft | dpo | rlvr | rlzero | test
     roles: tuple[str, ...]  # every lineage/stage that uses this checkpoint
     rl_step: int | None
     # prompt
     task: str
     split: str
     prompt_id: str
-    prompt_format: str
+    prompt_format: str  # chat | base_fewshot
+    n_shots: int  # few-shot exemplars in the input (0 for chat)
     assistant_text: str  # appended after the chat generation prompt
     input_sha256: str  # of the prompt token ids
     n_input_tokens: int
@@ -65,6 +71,8 @@ class GenerationRecord(_Strict):
     finish_reason: str
     stop_reason: str | int | None
     entropy: EntropySummary | None
+    # Row of this sample's per-token arrays in the shard's .npz (None: no log-probs requested)
+    token_stats_row: int | None
     # provenance
     timing: TimingRecord
     backend: str

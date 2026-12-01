@@ -10,9 +10,10 @@ from __future__ import annotations
 import importlib.metadata
 from collections.abc import Sequence
 
+import numpy as np
 import torch
 
-from homog.generate.entropy import summarize
+from homog.generate.entropy import topk_token_stats
 from homog.generate.sampling import sampling_probs
 from homog.generate.types import GenRequest, GenSample
 
@@ -23,7 +24,9 @@ def first_stop(text: str, stops: Sequence[str]) -> tuple[int, str] | None:
     return min(hits) if hits else None
 
 
-class TransformersBackend:
+class HFBackend:
+    """transformers on the CPU (or any torch device); used for tests and the smoke path."""
+
     name = "transformers"
 
     def __init__(
@@ -95,8 +98,12 @@ class TransformersBackend:
         samples = []
         for i in range(n):
             reason, stop_reason, text = done[i] or ("length", None, self._decode(tokens[i]))
-            entropy = (
-                summarize(topk_lps[i], req.logprobs_topk, sampled_lps[i], exact[i])
+            stats = (
+                topk_token_stats(
+                    np.array(topk_lps[i], dtype=np.float64).reshape(-1, req.logprobs_topk),
+                    np.array(sampled_lps[i]),
+                    np.array(exact[i]),
+                )
                 if req.logprobs_topk
                 else None
             )
@@ -106,7 +113,7 @@ class TransformersBackend:
                     n_tokens=len(tokens[i]),
                     finish_reason=reason,
                     stop_reason=stop_reason,
-                    entropy=entropy,
+                    token_stats=stats,
                 )
             )
         return samples

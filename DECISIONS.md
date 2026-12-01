@@ -255,7 +255,7 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
 
 ## B2. Decisions made while building the generation pipeline (2026-11-30)
 
-### D-032 Prompt formats live in `configs/prompts.yaml`; code prompts copy EvalPlus. ADOPTED
+### D-032 Prompt formats live in `configs/prompts.yaml`; code prompts copy EvalPlus. ADOPTED (base-model formats replaced by D-036, 2026-12-01)
 - Code (HumanEval+, MBPP+) copies EvalPlus' protocol exactly (github.com/evalplus/evalplus
   @ 26d6d00bb1fd, `evalplus/provider/utility.py` and `vllm.py`, read 2026-11-30):
   - Chat models get the instruction prefix in the user turn and the response prefix plus
@@ -303,7 +303,7 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
   future checkpoint sets and we forget would leak in.
 - CPU and GPU samples are not bit-identical; the CPU path exists for tests (D-013).
 
-### D-034 vLLM API checked against v0.34.0 source; entropy = top-20 truncated raw entropy. ADOPTED (resolves Q-003)
+### D-034 vLLM API checked against v0.34.0 source; entropy = top-20 truncated raw entropy. ADOPTED (resolves Q-003; primary entropy statistic replaced by D-038, 2026-12-01)
 - Checked in the v0.34.0 tag (`sampling_params.py`, `outputs.py`, `logprobs.py`,
   `config/model.py`, `entrypoints/llm.py`):
   - `LLM(model, revision, tokenizer_revision, dtype, quantization, seed,
@@ -334,7 +334,7 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
   CPU overhead of returning 20 logprobs per token. Set `entropy_topk: 0` to measure that
   overhead.
 
-### D-035 Shard layout, resume rule and seeds. ADOPTED
+### D-035 Shard layout, resume rule and seeds. ADOPTED (layout replaced by D-039, 2026-12-01)
 - The layout is documented in `src/homog/generate/shards.py`:
   `<root>/<experiment>/<model>@<rev>/<task>-<split>/<decoder>/shard_NNNNN.jsonl.gz`, plus a
   `.done.json` marker per shard, `_unit.json` per unit, and `inputs.jsonl.gz` with the exact
@@ -354,6 +354,173 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
   - A single output file per model: a lost session would cost the whole model.
   - Reading every shard to test completeness: too slow on Drive.
 
+## B3. Decisions made while building the generation engine to the author's spec (2026-12-01)
+
+The author's spec of 2026-12-01 asked for a few-shot base format with a control, renormalized
+top-20 entropy with per-token arrays, a manifest-based shard layout with 50 prompts per shard, a
+usage log with compute-unit estimates, a `python -m homog.generate` CLI and HF cache cleanup.
+Where it differs from D-032 to D-035, the spec wins and the older entries carry a pointer here.
+
+### D-036 Base models get a fixed 3-shot completion format; a control runs chat models in it too. ADOPTED (author spec; NoveltyBench exemplars approved by the author 2026-12-01)
+- Why few-shot: base models have no chat template (Q-002). A zero-shot completion prompt leaves
+  three things undefined: what an answer looks like, where it ends, and, for math, how the final
+  answer is marked. Three exemplars fix all three, so stop strings fire where the answer ends.
+- Exact formats (`configs/prompts.yaml`, format `base_fewshot`). The input is
+  `exemplar_1 + sep + exemplar_2 + sep + exemplar_3 + sep + template(query)`, where
+  `exemplar = template(shot prompt) + response_prefix + shot response` (blank lines at either end
+  of the response removed) and `sep` is a blank line (`"\n\n"`) for every task.
+  - HumanEval+: template `{prompt}` (EvalPlus' raw prompt), no response prefix. Exemplars:
+    HumanEval/0, /1, /2 with their EvalPlus `canonical_solution`. Stop strings: EvalPlus'
+    base-model list (`\ndef `, `\nclass `, `\nimport `, `\nfrom `, `\nassert `, `\nif __name__`,
+    `\ndef main(`, `\nprint(`, plus three end-of-text markers).
+  - MBPP+: template `{prompt}` (EvalPlus' `"""\n<description>\n<first test>\n"""\n`), no
+    response prefix. Exemplars: Mbpp/2, /3, /4 with their reference `code`. Stop strings:
+    EvalPlus' MBPP list (`\n"""`, `\nassert`, and the shared ones).
+  - MATH-500: template `Problem:\n{prompt}\n\nPlease reason step by step, and put your final
+    answer within \boxed{}.\n\nSolution:`, response prefix `" "`. Exemplars:
+    test/precalculus/807.json, test/intermediate_algebra/1994.json, test/algebra/2584.json with
+    their reference solutions, which end in `\boxed{...}`, the format we parse. Stop: `\nProblem:`.
+  - NoveltyBench: template `User: {prompt}\nAssistant:`, response prefix `" "`, stop `\nUser:`.
+    Exemplars are inline, written by us, because NoveltyBench ships prompts only:
+    "What is the chemical symbol for gold?" / "The chemical symbol for gold is Au.";
+    "How do I convert a temperature from Celsius to Fahrenheit?" / "Multiply the Celsius
+    temperature by 9/5 and then add 32. For example, 20 °C is 20 × 9/5 + 32 = 68 °F.";
+    "Write one sentence describing a rainy afternoon." / "Rain tapped steadily against the
+    window while the streetlights flickered on early under a gray sky."
+- Exemplar choice: for code and math, the first three problems in dataset order (no
+  cherry-picking), using the dataset's own reference solutions, so no text of ours enters those
+  prompts. They are removed from evaluation for every model and format, so every checkpoint sees
+  the same evaluation prompts: HumanEval+ 161, MBPP+ 375, MATH-500 497, NoveltyBench curated 100.
+  The seeded prompt subsets are drawn after the removal (no runs existed, so nothing is lost).
+- The NoveltyBench exemplars are single-answer requests on topics that do not appear in the
+  curated split, so they show the turn format without demonstrating an answer space. They still
+  show short answers, which a base model may copy. The author approved them as written on
+  2026-12-01, over writing their own.
+- The confound: the base -> SFT transition changes the weights *and* the input format, and the
+  exemplars themselves may narrow a base model's outputs (anchoring length and style).
+  Control: `base_format_control: true` on a chat checkpoint in an experiment runs it in
+  `base_fewshot` as well, in `<model>@<rev>~base_fewshot/`, with the same prompts and seeds.
+  Then SFT(chat) vs SFT(base_fewshot) sizes the format effect at fixed weights, and
+  base vs SFT(base_fewshot) the weight effect at fixed format. `assistant_prefill` (Think-SFT)
+  applies to the chat format only.
+- Measured input lengths (Olmo 3 and Llama 3.1 tokenizers, 2026-12-01, longest prompt):
+  base_fewshot HumanEval+ 824, MBPP+ 395, MATH-500 1,680, NoveltyBench 158 tokens; chat (Olmo 3
+  Instruct) 470, 213, 807, 85. All fit in 4096, but see Q-012 for the output budget.
+- Rejected:
+  - Zero-shot raw prompts for base models (D-032's previous choice). It matches EvalPlus'
+    published base-model protocol for code, but leaves math and open-ended answers without a
+    defined format or end, and the author asked for few-shot.
+  - The Minerva 4-shot MATH prompt: its "Final Answer: The final answer is ..." format differs
+    from our `\boxed{}` extraction, and its text would be copied from a third-party repository.
+  - Exemplars from another dataset (e.g. MBPP's training split for code): another pinned
+    dataset, and HumanEval-style exemplars would have to be rewritten by us.
+
+### D-037 Registry: a stage kind and the publisher's recommended decoding. ADOPTED
+- Every stage and checkpoint series has `kind` in base | sft | dpo | rlvr | rlzero (`test` for
+  the CPU test model). `stage` stays a unique label, because the Olmo Instruct lineage has two
+  SFT stages (Think-SFT warm start and Instruct-SFT). Records carry both (`stage`,
+  `stage_kind`).
+- `recommended_decoding`, read from each pinned revision's model card and
+  `generation_config.json` on 2026-12-01:
+  - Olmo 3 Instruct chain (Think-SFT, Instruct-SFT, DPO, final) and the Think chain: the card's
+    "Inference & Recommended Settings" gives T 0.6 / top_p 0.95; `generation_config.json`
+    agrees.
+  - Olmo 3 base: none. The card's quickstart samples with T 1.0 / top_p 0.7 / top_k 0 but does
+    not call it a recommendation. Its `generation_config.json` has no sampling fields.
+  - RL-Zero (Olmo 3 Code/Math, Olmo 3.1 Code/Math, Mix): none; only a quickstart with
+    top_k 50 / top_p 0.95 and no `generation_config.json` sampling fields.
+  - Tulu 3 SFT, DPO, final: `generation_config.json` T 0.6 / top_p 0.9. The card gives no
+    inference settings; its "Generation Temperature: 1.0" is a PPO training setting.
+  - Llama 3.1 8B base: `generation_config.json` T 0.6 / top_p 0.9.
+  - Qwen2.5-0.5B-Instruct (test only): T 0.7, top_p 0.8, top_k 20, repetition penalty 1.1.
+- Reference only: we sample with the named decoders (D-025 unchanged). Rejected: sampling each
+  model with its own recommendation, for the reason given in D-025.
+
+### D-038 Entropy: renormalized top-20 entropy per token, with per-token arrays in a side .npz. ADOPTED (replaces D-034's primary statistic)
+- Per generated position, with p_i the model's raw (T = 1) probabilities of its 20 most likely
+  tokens, M = sum p_i, and q_i = p_i / M, the primary statistic is H~ = -sum q_i log q_i.
+- What it approximates (documented in `src/homog/generate/entropy.py`): the exact entropy
+  decomposes as H = h(M) + M H~ + (1 - M) H_tail (h = binary entropy, H_tail = entropy of the
+  renormalized tail; tested). So H~ -> H as the tail mass 1 - M -> 0, and H~ <= log 20 =
+  2.996 nats however flat the distribution is. H~ is not a bound on H in general. We therefore
+  also keep the tail mass per token and the truncated entropy H_k = M (H~ - log M), which is a
+  lower bound. The CPU backend also stores the exact H.
+- Per sample (in the record): mean, median, p90 and max of H~; the share of tokens with
+  H~ > `entropy_threshold` (default 1.0 nats, a round value: the per-token arrays allow any
+  threshold later); mean and max tail mass; mean H_k; mean exact H (CPU only); and the raw
+  log-likelihood of the sampled tokens.
+- Per token: `shard_NNNN.npz` next to each shard holds `entropy` (H~, float16), `tail_mass`
+  (float16), `sampled_logprob` (float32), `exact_entropy` (float16, CPU only) and `offsets`.
+  Record r's positions are `offsets[r]:offsets[r+1]`, with r = its `token_stats_row`.
+  float16 keeps about 3 significant digits (steps of about 0.001 nats near H~ = 1-3).
+- Measured on the CPU smoke run (Qwen2.5-0.5B-Instruct, 128 samples of up to 48 tokens,
+  2026-12-01; OBSERVATIONS.md): H~ underestimates the exact entropy by 12% in chat format
+  (mean 0.494 vs 0.563 nats) and by 20% in base_fewshot format (0.841 vs 1.054). Per token,
+  H~ - H was <= 0 at the 95th percentile, with a mean of -0.14 and a 5th percentile of -0.84.
+  The gap grows with entropy, so it shrinks differences between flat and peaked models, which
+  is exactly the comparison RQ1 and RQ3 make.
+- Consequence (PROPOSED): if the 7B runs show a similar gap, add exact entropy for a fixed
+  subset of samples by re-scoring them with transformers (Q-003 option b), and report H~ only
+  alongside it.
+- Rejected:
+  - The truncated H_k as the primary statistic (D-034): biased low by construction, most at
+    flat positions, i.e. most for base models. The author asked for the renormalized value.
+  - Per-token arrays inside the JSON records: k = 16 samples of up to 4,000 tokens each would
+    swamp the records.
+  - float32 arrays: twice the size, with no analytic gain at this precision.
+
+### D-039 Storage layout v2, usage log, cache hygiene and CLI. ADOPTED (replaces D-035's layout; its seeds and fingerprint guard stay)
+- Path: `{output_root}/{run_name}/{model}@{rev}[~format]/{task}/{decoder}/shard_{i:04d}.jsonl`
+  plus `.npz`, 50 prompts per shard (`shard_size` default), and one `manifest.json` per unit.
+  The manifest holds the unit fingerprint and, per complete shard, its prompt ids, record count,
+  file sizes and sha256. JSONL is now uncompressed. `{task}` gets `-{split}` only for a
+  non-default split. `inputs.jsonl` per model/format/task keeps the exact inputs.
+- Write order per shard: .npz, then .jsonl, then the manifest entry, each to a temp file then
+  renamed. A shard is complete only when the manifest lists it with the planned prompt ids and
+  the files have the recorded sizes; otherwise it is regenerated and overwritten, so a restart
+  never duplicates samples. Temp files left by a killed process are deleted when the unit is
+  reopened. Readers (`homog.analysis.run_summary`) read only shards the manifest lists.
+- `--limit N` runs the first N prompts per task into the same units. The fingerprint covers the
+  full prompt list, and a shard whose planned prompts are a prefix of a recorded shard counts
+  as done, so a later full run only adds or redoes the shards that were partial.
+- Seeds: per prompt, from (base seed, task, prompt id, decoder name and every decoder
+  parameter). Independent of model, format, batching, shard size and `--limit`.
+- Usage log: `{output_root}/usage.jsonl` gets one line per `model_load`, per `shard` (tokens/s,
+  input and output tokens, wall time) and per `model` (total wall time from planning to the
+  end, status, load and generate time, freed cache). Every line carries the GPU name and memory
+  (from `nvidia-smi`; torch is not used because initialising CUDA before vLLM would hold GPU
+  memory), the rate and `est_units = wall_h x rate`. Rates live in `configs/compute.yaml`:
+  L4 1.71/h, A100 40 GB 5.4/h, A100 80 GB 7.5/h (given by the author; not checked against
+  Colab's pricing page, UNVERIFIED). An unknown GPU logs `est_units: null`. The total cost is
+  the sum over `model` lines; a killed session leaves only its `model_load` and `shard` lines.
+  Colab also bills setup and idle time, so the estimate is a lower bound.
+- HF cache: after a model's jobs in one invocation finish without error, its cached revision is
+  deleted through huggingface_hub's cache API (shared blobs of other cached revisions stay; the
+  repo folder goes with its last revision). Not after a failure, since the resume needs the
+  weights. `--keep-cache` or `keep_hf_cache: true` (set in `smoke_cpu.yaml`) keeps it. Running
+  one model task by task in separate invocations re-downloads it each time; pass `--keep-cache`
+  then.
+- CLI: `python -m homog.generate --config X.yaml [--model SLUG] [--task T] [--decoding NAME]
+  [--limit N] [--keep-cache] [--dry-run]`. The filters are optional and repeatable (default:
+  everything in the experiment). `--model` takes `<repo>@<rev>` as `--dry-run` prints it, or
+  `lineage/stage` or `lineage/checkpoint`. `scripts/generate.py` is a thin wrapper, and
+  `--experiment` is kept as an alias of `--config`. No Colab code is in the package: the output
+  root comes from `--output-root`, `$HOMOG_OUTPUT_ROOT` or the YAML, so the same command runs on
+  Modal.
+- Backend classes are now `VLLMBackend` and `HFBackend` (the config value stays
+  `backend: vllm | transformers`).
+- Tests: offline, a real subprocess on fake services is SIGKILLed midway, restarted and compared
+  with an uninterrupted run (identical records apart from timing fields, identical per-token
+  arrays, no duplicate or missing samples, no temp files left). The same test with the real
+  Qwen model and `python -m homog.generate` is marked `network`.
+- Rejected:
+  - Per-shard `.done.json` markers (D-035): one manifest per unit was asked for, and it also
+    records which prompts each shard holds, which the `--limit` rule needs.
+  - Deleting the whole repo folder from the cache: it would also delete other cached revisions
+    of that repo, e.g. a step branch kept with `--keep-cache`.
+  - Required `--model/--task/--decoding` flags: the notebook runs whole experiments, and with
+    vLLM the CLI already starts one subprocess per model.
+
 ---
 
 ## C. Open questions that need the author (2026-11-28)
@@ -371,6 +538,9 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
   templates in `configs/prompts.yaml`, D-032). An experiment can override a stage's format
   (`prompt_format:` on a model entry) for the ablation. The ablation itself is not yet
   scheduled.
+  Update 2026-12-01: the plain template is now a fixed 3-shot format (`base_fewshot`), and the
+  ablation is a flag, `base_format_control: true`, that runs a chat checkpoint in both formats
+  (D-036). Still not scheduled in Q-009's run order.
 - **Q-003 Token entropy with vLLM.** vLLM returns top-k logprobs, not the full distribution, so
   exact per-token entropy needs logits. Options: (a) entropy truncated to the top-20 logprobs
   (cheap, biased low, consistent across models); (b) exact entropy from a transformers
@@ -455,6 +625,17 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
     - (b) Drop RL-Zero from the generation runs, if RQ4 becomes a citation of Karouzos et
       al. (D-031 proposal).
   - Needs a per-model prompt override, which the pipeline does not have yet.
+- **Q-012 The output budget differs by prompt format (added 2026-12-01, D-036).** With
+  max_model_len 4096 and `max_new_tokens: null`, a sample may use 4096 minus its input length.
+  The three MATH-500 exemplars cost about 870 tokens, so base_fewshot runs get at least 2,415
+  output tokens on MATH-500, against at least 3,289 for Olmo 3 Instruct in chat (longest
+  prompts, measured 2026-12-01). If answers are long, truncation then depends on the format,
+  not only on the model (Q-001).
+  - Options: (a) one `max_new_tokens` for every format, small enough for the longest few-shot
+    input (<= 2,400); (b) keep the format-dependent budget and report truncation per format;
+    (c) shorter MATH-500 exemplars.
+  - Proposal: decide after the throughput run. If Olmo 3 Instruct's MATH-500 outputs rarely
+    exceed 2,400 tokens, take (a) with `max_new_tokens: 2400`; otherwise (b).
 
 ---
 

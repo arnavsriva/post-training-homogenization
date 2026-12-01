@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from homog.generate.config import PLACEHOLDER, TaskFormats
+from homog.generate.config import PLACEHOLDER, BaseFewshotFormat, TaskFormats
 from homog.models.registry import PromptFormat
 from homog.tasks.prompts import TaskPrompt
 
@@ -14,11 +14,18 @@ ChatRenderer = Callable[[Sequence[Message]], str]  # messages -> text ending in 
 
 
 @dataclass(frozen=True)
+class Exemplar:
+    prompt: str
+    response: str
+
+
+@dataclass(frozen=True)
 class ModelInput:
     text: str  # full input text, including anything appended after the generation prompt
     add_special_tokens: bool  # False when the chat template already wrote special tokens
-    assistant_text: str  # what was appended after the chat generation prompt ("" for plain)
+    assistant_text: str  # appended after the chat generation prompt ("" for base_fewshot)
     stop: tuple[str, ...]
+    n_shots: int = 0
 
 
 def fill(template: str, prompt: str) -> str:
@@ -28,29 +35,71 @@ def fill(template: str, prompt: str) -> str:
     return template.replace(PLACEHOLDER, prompt)
 
 
+def resolve_exemplars(
+    fmt: BaseFewshotFormat, task_prompts: Sequence[TaskPrompt]
+) -> tuple[Exemplar, ...]:
+    """The format's exemplars: inline shots, or dataset prompts with their reference solution."""
+    if fmt.shots:
+        return tuple(Exemplar(s.prompt, s.response) for s in fmt.shots)
+    by_id = {p.prompt_id: p for p in task_prompts}
+    out = []
+    for sid in fmt.shot_ids:
+        if sid not in by_id:
+            raise KeyError(f"few-shot exemplar {sid!r} is not in the task data")
+        p = by_id[sid]
+        if "solution" not in p.meta:
+            raise ValueError(f"few-shot exemplar {sid!r} has no reference solution")
+        out.append(Exemplar(p.prompt, p.meta["solution"]))
+    return tuple(out)
+
+
+def _task_text(prompt: str, strip: bool) -> str:
+    return prompt.strip() if strip else prompt
+
+
+def fewshot_prefix(fmt: BaseFewshotFormat, exemplars: Sequence[Exemplar]) -> str:
+    """Every exemplar followed by the separator; the query's filled template comes next."""
+    if len(exemplars) != fmt.n_shots:
+        raise ValueError(f"format expects {fmt.n_shots} exemplars, got {len(exemplars)}")
+    return "".join(
+        fill(fmt.template, _task_text(e.prompt, fmt.strip_prompt))
+        + fmt.response_prefix
+        + e.response.strip("\n")
+        + fmt.separator
+        for e in exemplars
+    )
+
+
 def build_input(
     prompt: TaskPrompt,
     formats: TaskFormats,
     prompt_format: PromptFormat,
     assistant_prefill: str = "",
     render_chat: ChatRenderer | None = None,
+    exemplars: Sequence[Exemplar] = (),
 ) -> ModelInput:
-    if prompt_format == "plain":
+    if prompt_format == "base_fewshot":
         if assistant_prefill:
-            raise ValueError("assistant_prefill applies to chat-format checkpoints only")
-        fmt = formats.plain
-        text = prompt.prompt.strip() if fmt.strip_prompt else prompt.prompt
+            raise ValueError("assistant_prefill applies to the chat format only")
+        fmt = formats.base_fewshot
+        text = fewshot_prefix(fmt, exemplars) + fill(
+            fmt.template, _task_text(prompt.prompt, fmt.strip_prompt)
+        )
         return ModelInput(
-            text=fill(fmt.template, text),
+            text=text,
             add_special_tokens=True,
             assistant_text="",
             stop=fmt.stop,
+            n_shots=len(exemplars),
         )
     if render_chat is None:
         raise ValueError("chat format needs a chat renderer (the checkpoint's chat template)")
+    if exemplars:
+        raise ValueError("few-shot exemplars apply to the base_fewshot format only")
     chat = formats.chat
-    task_text = prompt.prompt.strip() if chat.strip_prompt else prompt.prompt
-    rendered = render_chat([{"role": "user", "content": fill(chat.user, task_text)}])
+    rendered = render_chat(
+        [{"role": "user", "content": fill(chat.user, _task_text(prompt.prompt, chat.strip_prompt))}]
+    )
     assistant_text = assistant_prefill + chat.assistant_prefix
     return ModelInput(
         text=rendered + assistant_text,

@@ -1,15 +1,25 @@
-# Prompt formats per task (D-032). Each template contains the literal placeholder {prompt}
-# exactly once. It is substituted verbatim (no str.format), so braces in LaTeX or code are safe.
+# Prompt formats per task (D-032, D-036). Each template contains the literal placeholder
+# {prompt} exactly once. It is substituted verbatim (no str.format), so braces in LaTeX or code
+# are safe.
 #
-#   chat:  `user` is the user message rendered with the checkpoint's own chat template.
-#          `assistant_prefix` is appended after the template's generation prompt (and after any
-#          stage-level assistant_prefill from models.yaml). `stop` strings end generation.
-#   plain: completion template for checkpoints without a chat template (base models, Q-002).
+#   chat:          `user` is the user message rendered with the checkpoint's own chat template.
+#                  `assistant_prefix` is appended after the template's generation prompt (and
+#                  after any stage-level assistant_prefill from models.yaml).
+#   base_fewshot:  fixed few-shot completion format for checkpoints without a chat template
+#                  (base models; D-036). Input = exemplar_1 + separator + ... + exemplar_n +
+#                  separator + template(query), with
+#                  exemplar = template(shot prompt) + response_prefix + shot response.
+#                  `shot_ids` take exemplars from the task's own data with their reference
+#                  solutions; those prompts are dropped from evaluation for every model and
+#                  format, so all checkpoints see the same evaluation prompts. `shots` give
+#                  inline exemplars for data without reference responses.
+#   stop:          strings that end generation (the text is cut before them).
 #
-# Code formats copy EvalPlus exactly (github.com/evalplus/evalplus @ 26d6d00bb1fd,
-# evalplus/provider/utility.py and evalplus/provider/vllm.py): instruction and response
-# prefixes for chat models, the raw prompt for base models, and EvalPlus' stop strings.
-# Math and open-ended formats are our own choices (D-032).
+# Code formats copy EvalPlus (github.com/evalplus/evalplus @ 26d6d00bb1fd,
+# evalplus/provider/utility.py and evalplus/provider/vllm.py): instruction and response prefixes
+# for chat models; the raw prompt and EvalPlus' base-model stop strings for base models, here
+# preceded by three exemplars (EvalPlus itself runs base models zero-shot). Exemplar choice:
+# the first three problems in dataset order. Math and open-ended formats are our own choices.
 
 formats:
   humanevalplus:
@@ -18,8 +28,10 @@ formats:
       assistant_prefix: "Below is a Python script with a self-contained function that solves the problem and passes corresponding tests:\n```python\n"
       strip_prompt: true
       stop: ["<|endoftext|>", "<|endofmask|>", "</s>", "\nif __name__", "\ndef main(", "\nprint(", "\n```\n"]
-    plain:
+    base_fewshot:
       template: "{prompt}"
+      shot_ids: [HumanEval/0, HumanEval/1, HumanEval/2]  # exemplar = prompt + canonical_solution
+      separator: "\n\n"
       stop: ["<|endoftext|>", "<|endofmask|>", "</s>", "\nif __name__", "\ndef main(", "\nprint(", "\ndef ", "\nclass ", "\nimport ", "\nfrom ", "\nassert "]
 
   mbppplus:
@@ -28,20 +40,38 @@ formats:
       assistant_prefix: "Below is a Python script with a self-contained function that solves the problem and passes corresponding tests:\n```python\n"
       strip_prompt: true
       stop: ["<|endoftext|>", "<|endofmask|>", "</s>", "\nif __name__", "\ndef main(", "\nprint(", "\n```\n"]
-    plain:
+    base_fewshot:
       template: "{prompt}"
+      shot_ids: [Mbpp/2, Mbpp/3, Mbpp/4]  # exemplar = EvalPlus prompt + reference `code`
+      separator: "\n\n"
       stop: ["<|endoftext|>", "<|endofmask|>", "</s>", "\nif __name__", "\ndef main(", "\nprint(", "\n\"\"\"", "\nassert"]
 
   math500:
     chat:
       user: "{prompt}\n\nPlease reason step by step, and put your final answer within \\boxed{}."
-    plain:
+    base_fewshot:
       template: "Problem:\n{prompt}\n\nPlease reason step by step, and put your final answer within \\boxed{}.\n\nSolution:"
+      response_prefix: " "
+      # exemplar = problem + reference solution (ends in \boxed{...}, the answer format we parse)
+      shot_ids: [test/precalculus/807.json, test/intermediate_algebra/1994.json, test/algebra/2584.json]
+      separator: "\n\n"
       stop: ["\nProblem:"]
 
   noveltybench:
     chat:
       user: "{prompt}"
-    plain:
+    base_fewshot:
       template: "User: {prompt}\nAssistant:"
+      response_prefix: " "
+      # NoveltyBench ships prompts only, so these exemplars are written by us; the author approved
+      # them on 2026-12-01 (D-036). They are single-answer requests on topics absent from the
+      # curated split, so they show the turn format without demonstrating an answer space.
+      shots:
+        - prompt: "What is the chemical symbol for gold?"
+          response: "The chemical symbol for gold is Au."
+        - prompt: "How do I convert a temperature from Celsius to Fahrenheit?"
+          response: "Multiply the Celsius temperature by 9/5 and then add 32. For example, 20 °C is 20 × 9/5 + 32 = 68 °F."
+        - prompt: "Write one sentence describing a rainy afternoon."
+          response: "Rain tapped steadily against the window while the streetlights flickered on early under a gray sky."
+      separator: "\n\n"
       stop: ["\nUser:"]

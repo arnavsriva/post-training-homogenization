@@ -1,16 +1,20 @@
 # CPU smoke test of the whole pipeline: transformers backend, Qwen2.5-0.5B-Instruct (D-013).
-# A few prompts per task and short outputs; checks records, shards and resume, not results.
+# A few prompts per task and short outputs; checks records, shards, resume and both prompt
+# formats (the instruct model also runs in base_fewshot, as the format control does), not
+# results.
 name: smoke_cpu
 backend: transformers
 seed: 20261130
 k: 4
 max_new_tokens: 48
 max_model_len: 4096
-shard_size: 2
+shard_size: 50
 entropy_topk: 20
+entropy_threshold: 1.0
+keep_hf_cache: true  # local machine: keep the 1 GB test model between runs
 decoders: [native, deployed]
 models:
-  - {lineage: cpu_smoke, stage: smoke}
+  - {lineage: cpu_smoke, stage: smoke, base_format_control: true}
 tasks:
   - {task: humanevalplus, n_prompts: 2}
   - {task: mbppplus, n_prompts: 2}

@@ -13,28 +13,32 @@ import importlib.metadata
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+import numpy as np
+
 from homog.generate.config import VllmOptions
-from homog.generate.entropy import summarize
+from homog.generate.entropy import topk_token_stats
 from homog.generate.types import GenRequest, GenSample
 
 
 def position_logprobs(
     position: Mapping[int, Any], sampled_token: int, topk: int
 ) -> tuple[list[float], float]:
-    """(top-k log-probs in rank order, sampled token's log-prob) at one generated position."""
+    """(top-k log-probs in rank order, padded with -inf to k; sampled token's log-prob)."""
     ranked = sorted(
         (lp for lp in position.values() if lp.rank is not None and lp.rank <= topk),
         key=lambda lp: lp.rank,
     )
     if sampled_token not in position:
         raise ValueError("vLLM logprobs lack the sampled token")
-    return [float(lp.logprob) for lp in ranked], float(position[sampled_token].logprob)
+    values = [float(lp.logprob) for lp in ranked][:topk]
+    values += [-np.inf] * (topk - len(values))
+    return values, float(position[sampled_token].logprob)
 
 
 def convert_completion(completion: Any, topk: int) -> GenSample:
     """vLLM CompletionOutput -> GenSample."""
     token_ids = list(completion.token_ids)
-    entropy = None
+    stats = None
     if topk:
         if completion.logprobs is None:
             raise ValueError("requested logprobs but vLLM returned none")
@@ -42,17 +46,20 @@ def convert_completion(completion: Any, topk: int) -> GenSample:
         if len(positions) != len(token_ids):
             raise ValueError("one logprob entry per generated token expected")
         pairs = [position_logprobs(p, t, topk) for p, t in zip(positions, token_ids, strict=True)]
-        entropy = summarize([p[0] for p in pairs], topk, [p[1] for p in pairs])
+        stats = topk_token_stats(
+            np.array([p[0] for p in pairs], dtype=np.float64).reshape(-1, topk),
+            np.array([p[1] for p in pairs], dtype=np.float64),
+        )
     return GenSample(
         text=completion.text,
         n_tokens=len(token_ids),
         finish_reason=str(completion.finish_reason),
         stop_reason=completion.stop_reason,
-        entropy=entropy,
+        token_stats=stats,
     )
 
 
-class VllmBackend:
+class VLLMBackend:
     name = "vllm"
 
     def __init__(
@@ -87,7 +94,7 @@ class VllmBackend:
         return {p: importlib.metadata.version(p) for p in ("torch", "transformers", "vllm")}
 
     def close(self) -> None:
-        # Each vLLM model runs in its own process (scripts/generate.py), so exiting frees
+        # Each vLLM model runs in its own process (homog.generate.cli), so exiting frees
         # the GPU; this only drops references for in-process use.
         del self.llm
         gc.collect()

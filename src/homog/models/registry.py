@@ -8,35 +8,52 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+# How a checkpoint is prompted: its own chat template, or the fixed few-shot completion format
+# for checkpoints without one (base models, D-036).
+PromptFormat = Literal["chat", "base_fewshot"]
+# What kind of post-training produced a checkpoint. "test" is the CPU test model only.
+StageKind = Literal["base", "sft", "dpo", "rlvr", "rlzero", "test"]
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-PromptFormat = Literal["chat", "plain"]
+class RecommendedDecoding(_Strict):
+    """Sampling settings the checkpoint's publisher recommends (D-037). Not used to sample
+    unless an experiment names them; our decoders live in configs/decoding.yaml."""
+
+    temperature: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    repetition_penalty: float | None = None
+    source: str  # where the numbers come from (card section and/or generation_config.json)
 
 
 class StageEntry(_Strict):
-    stage: str
+    stage: str  # unique label within the lineage, e.g. "sft_think_warmstart"
+    kind: StageKind
     model_id: str
     revision: str = "main"
-    # How this checkpoint is prompted: its own chat template, or the plain-text template
-    # for models without one (Q-002).
     prompt_format: PromptFormat = "chat"
     # Text appended after the chat template's generation prompt (Q-008), e.g. closing an
-    # empty think block.
+    # empty think block. Chat format only.
     assistant_prefill: str = ""
     # RL step this checkpoint corresponds to, when known (D-019: Instruct `main` = 450).
     rl_step: int | None = None
+    # None: neither the card nor generation_config.json recommends settings.
+    recommended_decoding: RecommendedDecoding | None = None
 
 
 class CheckpointSeriesEntry(_Strict):
     model_id: str
     branch_pattern: str
     stage: str  # stage label given to every checkpoint in the series, e.g. "rlvr"
+    kind: StageKind
     detail: bool = True  # query every matching branch (sha, size), not just list it
     prompt_format: PromptFormat = "chat"
     assistant_prefill: str = ""
+    recommended_decoding: RecommendedDecoding | None = None
 
 
 class LineageEntry(_Strict):
@@ -96,6 +113,9 @@ class DatasetEntry(_Strict):
             raise ValueError(f"{self.task}: unknown split {name!r}, have {sorted(self.files)}")
         return name, self.files[name]
 
+    def is_default_split(self, split: str) -> bool:
+        return split == (self.default_split or next(iter(self.files), None))
+
 
 class DatasetRegistry(_Strict):
     datasets: tuple[DatasetEntry, ...]
@@ -117,7 +137,9 @@ def _read_yaml(path: Path) -> dict[str, object]:
 
 
 def load_model_registry(path: Path) -> ModelRegistry:
-    return ModelRegistry.model_validate(_read_yaml(path))
+    # Top-level keys starting with "x-" only hold YAML anchors shared by several entries.
+    data = {k: v for k, v in _read_yaml(path).items() if not k.startswith("x-")}
+    return ModelRegistry.model_validate(data)
 
 
 def load_dataset_registry(path: Path) -> DatasetRegistry:

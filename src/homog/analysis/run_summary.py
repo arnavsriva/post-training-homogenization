@@ -8,20 +8,24 @@ from typing import Any
 
 import pandas as pd
 
-from homog.generate.shards import read_jsonl_gz
+from homog.generate.shards import MANIFEST, completed_shard_files, read_jsonl
 
 
 def load_records(experiment_dir: Path) -> list[dict[str, Any]]:
-    """All records of an experiment; each gets a `_shard` key naming its shard file."""
+    """Records of every shard the unit manifests list as complete (orphan files are ignored).
+
+    Each record gets a `_shard` key naming its shard file.
+    """
     return [
         {**r, "_shard": str(f)}
-        for f in sorted(experiment_dir.rglob("shard_*.jsonl.gz"))
-        for r in read_jsonl_gz(f)
+        for m in sorted(experiment_dir.rglob(MANIFEST))
+        for f in completed_shard_files(m.parent)
+        for r in read_jsonl(f)
     ]
 
 
 def summarize_records(records: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
-    """One row per model x task x decoder: samples, lengths, truncation and throughput.
+    """One row per model x format x task x decoder: samples, lengths, truncation, throughput.
 
     Throughput is output tokens over backend wall time, summed per shard (each record carries
     its shard's timing), so it includes prefill and the tail of each shard.
@@ -29,6 +33,7 @@ def summarize_records(records: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
     rows = [
         {
             "model": f"{r['model_id']}@{r['revision'][:12]}",
+            "format": r["prompt_format"],
             "task": f"{r['task']}-{r['split']}",
             "decoder": r["decoding"]["name"],
             "n_tokens": r["n_tokens"],
@@ -42,7 +47,7 @@ def summarize_records(records: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
-    keys = ["model", "task", "decoder"]
+    keys = ["model", "format", "task", "decoder"]
     per_sample = df.groupby(keys).agg(
         samples=("n_tokens", "size"),
         mean_tokens=("n_tokens", "mean"),

@@ -60,6 +60,15 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 - k = 16 samples per prompt.
 - Decoding configs: `native` = T 1.0, top_p 1.0. `deployed` = T 0.6, top_p 0.95 for every
   lineage (D-025; Tulu ships top_p 0.9). The RQ5 temperature x min-p grid comes on top of these.
+- Prompt formats (D-036): chat checkpoints use their own chat template; base models use a fixed
+  3-shot completion format (`base_fewshot`). The exemplars come from each task's data and are
+  excluded from evaluation. `base_format_control: true` also runs a chat checkpoint in
+  `base_fewshot`, as the format control.
+- Entropy (D-038): renormalized top-20 entropy per token. Per-token arrays go in each shard's
+  `.npz`; it is biased low (OBSERVATIONS 2026-12-01).
+- Run: `python -m homog.generate --config configs/experiments/X.yaml [--model] [--task]
+  [--decoding] [--limit N] [--keep-cache] [--dry-run]`. Usage and compute units are logged to
+  `<output_root>/usage.jsonl`.
 - Proposed run order under the budget: Q-009 in DECISIONS.md.
 
 ## Compute constraints (hard)
@@ -94,11 +103,13 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 - Config-driven: one YAML per experiment in `configs/experiments/`; lineages, revisions and
   per-stage prompt format only in `configs/models.yaml`; datasets in `configs/datasets.yaml`;
   named decoders in `configs/decoding.yaml` (every sampling parameter explicit, D-033); prompt
-  templates in `configs/prompts.yaml` (D-032). No hard-coded paths: output root
+  templates in `configs/prompts.yaml` (D-032, D-036); compute-unit rates in
+  `configs/compute.yaml`. No hard-coded paths: output root
   comes from config or the `HOMOG_OUTPUT_ROOT` environment variable (Drive on Colab).
 - Seeds fixed in config and logged in every record.
 - Resumability: deterministic shard keys, atomic writes (write temp file, then rename), skip a
-  unit of work if its shard is complete. Re-running a finished job is a no-op.
+  unit of work if its shard is complete (listed in the unit's `manifest.json`, D-039).
+  Re-running a finished job is a no-op.
 - Every generation record stores: `model_id`, `revision` (requested) and `resolved_sha`,
   `lineage`, `stage`, `task`, `prompt_id`, `sample_idx`, decoding config (name and all sampling
   parameters), `seed`, `text`, `n_tokens`, `finish_reason`, entropy summary, timing, backend and
@@ -111,9 +122,11 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 ## Layout
 
 ```
-configs/      models.yaml, datasets.yaml, decoding.yaml, prompts.yaml, experiments/*.yaml
+configs/      models.yaml, datasets.yaml, decoding.yaml, prompts.yaml, compute.yaml,
+              experiments/*.yaml
 src/homog/    models/ generate/ tasks/ verify/ metrics/ analysis/
-scripts/      CLIs: verify_hub, generate, preview_inputs, summarize_run
+scripts/      CLIs: verify_hub, generate (= python -m homog.generate), preview_inputs,
+              summarize_run
 notebooks/    Colab runners
 tests/        offline pytest suite
 paper/        related_work.md, drafts

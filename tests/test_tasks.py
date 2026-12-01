@@ -29,6 +29,16 @@ def test_mbppplus_prompt_matches_evalplus_format_and_strips_urls() -> None:
     assert mbppplus_prompt("no url", "assert x") == '"""\nno url\nassert x\n"""\n'
 
 
+def test_reference_solutions_are_kept_for_fewshot_exemplars() -> None:
+    row = {"task_id": "HumanEval/0", "prompt": "def f():\n", "entry_point": "f"}
+    (he,) = parse_rows("humanevalplus", [{**row, "canonical_solution": "    return 1\n"}], "t")
+    assert he.meta["solution"] == "    return 1\n"
+    mbpp = {"task_id": 2, "prompt": "Do it.", "test_list": ["assert f()"], "code": "def f(): 1"}
+    assert parse_rows("mbppplus", [mbpp], "test")[0].meta["solution"] == "def f(): 1"
+    (no_solution,) = parse_rows("humanevalplus", [row], "t")
+    assert "solution" not in no_solution.meta
+
+
 def test_other_parsers_keep_ids_and_metadata() -> None:
     (he,) = parse_rows(
         "humanevalplus",
@@ -45,6 +55,7 @@ def test_other_parsers_keep_ids_and_metadata() -> None:
                 "answer": "2",
                 "subject": "Algebra",
                 "level": 1,
+                "solution": "So $\\boxed{2}$.",
             }
         ],
         "test",
@@ -55,6 +66,7 @@ def test_other_parsers_keep_ids_and_metadata() -> None:
         "2",
         "1",
     )
+    assert m.meta["solution"] == "So $\\boxed{2}$."
     (nb,) = parse_rows("noveltybench", [{"id": "curated-0", "prompt": "Tell me"}], "curated")
     assert (nb.prompt_id, nb.split) == ("curated-0", "curated")
 
