@@ -74,6 +74,8 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
 ### D-012 vLLM, bf16, max_model_len 4096, one model at a time, never quantize. ADOPTED (source: brief)
 - Rejected: AWQ/GPTQ/bnb quantization to fit larger batches; multiple models per session.
 - Why: quantization changes the sampling distribution, the very quantity under study.
+- Update 2026-12-01: the truncation reruns of D-045 raise max_model_len above 4096 to fit a
+  4096-token budget after the input. That exception needs the author's OK (D-045).
 
 ### D-013 CPU path with Qwen/Qwen2.5-0.5B-Instruct via a transformers fallback. ADOPTED (source: brief)
 - Rejected: developing only on Colab.
@@ -630,7 +632,8 @@ CPU runtime; hand-written correct, incorrect and unparseable tests for each task
     (any other exception, including an assert inside the solution or SystemExit), `timeout`,
     `memory`, `crashed` (died without a result).
   - A truncated program that still parses is run, and its verdict carries `truncated`
-    (Q-001).
+    (Q-001). Since D-045, a truncated sample whose program cannot be extracted is
+    `truncated_no_answer` (status `fail`), not an extraction failure.
 - **Deviations from EvalPlus**, all small:
   - one timeout per program, not per input;
   - names from the task prompt are available to the solution;
@@ -656,6 +659,8 @@ CPU runtime; hand-written correct, incorrect and unparseable tests for each task
   2. Otherwise, the text after the last "the answer is", "final answer is" or "final answer:",
      up to the end of its math span or sentence.
   3. Nothing found is `no_answer`, an extraction failure.
+  4. Since D-045, a truncated sample needs a complete answer, and without one it is
+     `truncated_no_answer`, not `no_answer`.
 - **Equivalence** (`homog.verify.math_check`):
   - First, an exact match after aggressive string normalization (`$`, `\left`/`\right`, spacing
     commands, `\dfrac`, degrees, `%`, `\text{}`, whitespace). This path can only say "equal".
@@ -712,8 +717,9 @@ CPU runtime; hand-written correct, incorrect and unparseable tests for each task
 - **Verdict record** (`homog.verify.records.VerdictRecord`):
   - the sample's identity (model, revision and SHA, lineage, stage and kind, task, split,
     prompt id, format, decoder, sample index, seed);
-  - `finish_reason` and `truncated`;
-  - `status` (pass | fail | extraction_failed) and `outcome` (D-041, D-042);
+  - `finish_reason` and `truncated`; since D-045 (schema 2) `truncated` follows the grading
+    rule, and `stop_cut`, `n_tokens` and `max_tokens` are added;
+  - `status` (pass | fail | extraction_failed) and `outcome` (D-041, D-042, D-045);
   - `extraction_method`, `extracted` (the program run, or the final answer: kept for RQ2's
     strategy analysis), `expected`, `match`, `error`, `failed_test_index`, `reference_ok`,
     `timeout_s`, `memory_limit_enforced`, `cache_hit`, `exec_wall_s`, platform and time.
@@ -738,12 +744,142 @@ CPU runtime; hand-written correct, incorrect and unparseable tests for each task
   averages over them.
 - **What counts as a pass.** Only `status == pass`; extraction failures count as failures.
   Prompts whose reference solution fails on the verifying machine are left out.
-- **Truncation** is not filtered here (Q-001: the proposal treats truncated samples as
-  failures, which the verdicts' `truncated` field allows).
+- **Truncation:** every sample counts, truncated ones included, and each prompt of a cell
+  must have the same n (D-045, the author's Q-001 decision).
 - `scripts/summarize_verdicts.py` prints the count table and pass@k with CIs.
 - Yang 2026's paired test for the RQ2 crossover is not part of this step.
 - **Rejected:** a normal-approximation CI. Pass@k is bounded and skewed near 0 and 1, which
   is where small subsets and large k put it.
+
+## B5. The author's truncation decision (2026-12-01)
+
+### D-045 Truncated samples stay in pass@k, graded as they are; cells above 5% get a rerun. ADOPTED (author, 2026-12-01; resolves Q-001)
+- **The decision** (the author's words, condensed):
+  - Truncated samples (`finish_reason == "length"`) stay in the pass@k denominator and are
+    never dropped: n = 16 per prompt.
+  - They are graded as they are. They pass only if a complete gradable answer exists before
+    the cutoff (math: a `\boxed{}` or "answer is"; code: the extracted code passes the
+    tests). Otherwise they fail.
+  - A `truncation_rate` column per checkpoint x task x decoding, kept apart from extraction
+    failures and test failures.
+  - A cell above 5% truncation is flagged in `status.py`. A rerun of only its truncated
+    prompts at a larger max_tokens (math 4096) is queued. If conclusions differ, both results
+    are reported.
+  - Base few-shot outputs are cut at the first stop sequence before grading. A base model that
+    continues into the next example has a stop-sequence problem, not a truncation.
+  - **Why:** dropping truncated samples would inflate pass@k for verbose checkpoints (likely
+    RLVR) and bias the stage comparison.
+- **Grading** (`homog.verify.truncation`; the stage applies it before and after each
+  verifier):
+  - **Stop cut.** Base few-shot text is cut at its first stop string. The strings are the
+    record's own (what generation used) plus `grading.base_fewshot_extra_stops` from
+    `configs/verify.yaml`, which is empty for now.
+    - Both backends already stop at the record's strings, so today the cut matters only for a
+      stop string added after generation. Adding one fixes a run-on without regenerating.
+    - The string cut at is stored as `stop_cut`.
+  - **Truncated** means `finish_reason == "length"` and no grading cut.
+  - **Math.** A truncated sample counts only a complete answer:
+    - A closed box. `\boxed 5` needs something after it.
+    - Or a stated answer ended by a closing math delimiter, a sentence end with more text
+      after it, or a line break. "the answer is 12" at the very end may be "125" cut off.
+    - As before (D-042), an unterminated last box gives no boxed answer, rather than an earlier
+      box the model had moved past. An earlier complete "the answer is" can still be taken.
+  - **Code** is unchanged: the extracted program is run, so a truncated program passes only if
+    it passes the tests.
+  - **Nothing gradable.** A truncated sample with nothing gradable gets outcome
+    `truncated_no_answer`, with status `fail`. The extraction failure it would otherwise have
+    been is kept in `error`.
+    - `extraction_failed` therefore counts finished outputs only.
+    - `truncated_no_answer` gets its own column.
+  - **Versions.**
+    - The policy version (`truncation-1`) and the extra stops are part of each verdict unit's
+      fingerprint.
+    - The math verifier is now `math-2`. Verdict schema 2 adds `stop_cut`, `n_tokens` and
+      `max_tokens`.
+    - Verdicts made before this are refused until `--recompute`.
+- **Counts.**
+  - `verdict_counts` has `truncation_rate`, the `truncated` count and `stop_cut` per model x
+    format x task x decoder, before the status columns.
+  - A truncated sample is counted as a pass, a test failure or `truncated_no_answer`, never as
+    an extraction failure.
+  - `scripts/summarize_run.py` uses the same truncation rule.
+- **pass@k:** every sample counts. `passk_table` now refuses a cell whose prompts have
+  different n.
+- **Status and reruns** (`scripts/status.py`, `homog.analysis.truncation`):
+  - It reads the generation shards, so verification is not needed and NoveltyBench is
+    included.
+  - It prints each cell's truncation rate and flags cells strictly above
+    `truncation.flag_rate` (0.05).
+  - For flagged cells it writes one experiment config per model and budget to
+    `<output_root>/reruns/<run>/`, under the run name `<run>_rerun`:
+    - only prompts with at least one truncated sample, with all k samples of each;
+    - the original's seeds, decoders and settings;
+    - `max_new_tokens` from `truncation.rerun_max_new_tokens`.
+  - Rewriting an unchanged config is a no-op. The table shows each flagged cell's rerun as
+    to queue, queued, generated or verified.
+  - **Prompt selection.** An experiment's task entry takes a new `prompt_ids` field, which
+    selects exact prompts in dataset order. Unknown ids and few-shot exemplars are errors.
+    `reruns` is now a reserved run name.
+  - **Overlap.** One config per model can cover several cells, so it runs the union of their
+    truncated prompts in every flagged format x task x decoder of that model. A few prompts are
+    rerun in cells where they were not truncated, and those samples are not used.
+  - **Same seeds.** A deterministic backend continues each original sample past the old
+    cutoff, so the comparison isolates the budget. This holds for the CPU backend. For vLLM
+    it holds only up to batch-dependent numerics (UNVERIFIED for our runs).
+  - Prompts whose original budget was already at or above the rerun budget are not queued. A
+    note says so.
+- **Both results.** `scripts/summarize_verdicts.py --rerun-dir` swaps in the rerun.
+  - In flagged cells only, each truncated prompt's samples are replaced by its rerun samples,
+    when the rerun has all n of them.
+  - It prints pass@k both ways. `differs` marks rows where the rerun estimate lies outside the
+    original's 95% CI. The original is the primary result. A two-sided check was rejected: on
+    the 2-prompt smoke run the rerun's bootstrap CI collapsed to a point and flagged a
+    borderline row.
+  - Whether the paper's conclusions differ is the author's call; the flag only shows where to
+    look.
+- **Choices made here** (the author may change them):
+  - **Code and NoveltyBench** also get a 4096 rerun budget, since the decision named math only.
+    One number keeps one config per model.
+  - **max_model_len for reruns. Needs the author's OK.** 4096 new tokens do not fit in D-012's
+    4096-token context alongside any prompt. A rerun's max_model_len is therefore the longest
+    input of its units plus the budget. With Q-012's measured longest MATH-500 inputs (1,681
+    tokens in base few-shot, 807 for Olmo 3 Instruct in chat), that is up to about 5,800 and
+    4,900.
+    - This is the only place the pipeline exceeds D-012's 4096. `status.py` prints a warning.
+    - The alternative is to cap it at 4096. A rerun then gains only if the main runs use a
+      smaller `max_new_tokens` (Q-012 option a).
+    - Memory: Olmo 3 7B needs 512 KiB of KV cache per token (Q-007), so a 5,800-token sequence
+      takes about 2.8 GiB. An L4 (about 11k cached tokens) then holds one or two such sequences
+      at once; prefer an A100.
+  - **"Exceeds 5%"** is read as strictly above 0.05.
+- **Not covered by the decision:** whether truncated samples enter RQ2's strategy clustering
+  (Q-001's proposal excluded them). To be decided when that analysis is built.
+- **PROPOSED, needs the author: end base few-shot MATH-500 solutions at their first box.** On
+  the smoke run, 6 of 8 truncated base few-shot MATH-500 samples closed their `\\boxed{}`
+  answer and then ran on into another problem without the `Problem:` header the stop string
+  catches (OBSERVATIONS 2026-12-01).
+  - All three exemplar solutions end with their box: the box is followed at most by `.`, `$`
+    or `\end{align*}` (checked 2026-12-01). The format's own pattern therefore ends a solution
+    there.
+  - Proposal: for base few-shot MATH-500 only, grading cuts after the sentence holding the
+    first closed box (`stop_cut: "first_box"`). Such a sample is then not truncated, and it
+    is graded on that box.
+  - Rejected for now: a longer list of stop strings, since run-ons start with arbitrary
+    solution text.
+  - Not built yet. Check how often Olmo/Llama base models do this in the throughput run
+    first.
+- **Rejected:**
+  - Dropping truncated samples: the author's reason above.
+  - Counting truncated samples without an answer as extraction failures: that mixes length with
+    format, so RLVR's verbosity would look like a formatting problem.
+  - A fourth status `truncated`: the decision says such samples fail, and the outcome already
+    keeps them apart.
+  - Taking an earlier complete box when the last one is cut off: that grades an answer the
+    model had moved past.
+  - Rerunning whole cells: the decision says only the truncated prompts, and whole cells would
+    cost k samples for every prompt.
+  - Keeping rerun configs in the repo's `configs/experiments/`: on Colab the repo is a fresh
+    clone, so they would be lost, while Drive (the output root) keeps them.
 
 ---
 
@@ -756,6 +892,8 @@ CPU runtime; hand-written correct, incorrect and unparseable tests for each task
   Update 2026-12-01: verdicts carry `truncated`, and truncated code that still parses is
   executed like any other (D-041), so either policy can be applied in analysis. pass@k
   (D-044) does not yet apply the proposal; it needs the author's decision.
+  **RESOLVED 2026-12-01 by the author: D-045.** Still open: whether truncated samples enter
+  RQ2's strategy clustering (the proposal above excluded them).
 - **Q-002 Prompt format for base models.** `Olmo-3-1025-7B` and `Llama-3.1-8B` have no chat
   template (verified: Ai2 removed `chat_template.jinja` from the Olmo base on 2025-12-03).
   The base -> SFT transition therefore changes both weights and prompt format. Options: a fixed
@@ -863,6 +1001,8 @@ CPU runtime; hand-written correct, incorrect and unparseable tests for each task
     (c) shorter MATH-500 exemplars.
   - Proposal: decide after the throughput run. If Olmo 3 Instruct's MATH-500 outputs rarely
     exceed 2,400 tokens, take (a) with `max_new_tokens: 2400`; otherwise (b).
+  - Update 2026-12-01: under D-045, truncation is reported per format (each format is its
+    own cell), and cells above 5% get a rerun at 4096 new tokens whatever the main budget.
 
 ---
 

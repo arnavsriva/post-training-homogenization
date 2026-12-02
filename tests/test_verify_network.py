@@ -13,7 +13,7 @@ from homog.tasks.loading import load_task_prompts
 from homog.verify.code_verifier import CodeVerifier
 from homog.verify.config import CodeSettings, MathSettings
 from homog.verify.math_verifier import MathVerifier
-from verify_fixtures import gen_record
+from verify_fixtures import gen_record, graded
 
 REPO = Path(__file__).resolve().parents[1]
 DATASETS = load_dataset_registry(REPO / "configs" / "datasets.yaml")
@@ -71,7 +71,7 @@ def test_hand_written_answers_to_real_code_problems() -> None:
         (mb, "Mbpp/2", "mbppplus", mb_cases),
     ):
         records = [gen_record(task, pid, text, i, fmt) for i, (fmt, text, _) in enumerate(cases)]
-        out = v.verify(records, prompts)
+        out = v.verify(graded(records), prompts)
         assert [j.outcome for j in out] == [c[2] for c in cases], pid
     v.close()
 
@@ -85,7 +85,7 @@ def test_math500_reference_solutions_and_wrong_answers() -> None:
         for pid, p in list(prompts.items())[:50]
     ]
     v = MathVerifier(MathSettings(), workers=2)
-    out = v.verify(records + wrong, prompts)
+    out = v.verify(graded(records + wrong), prompts)
     v.close()
     assert [j.outcome for j in out[:500]] == ["pass"] * 500
     assert sum(j.outcome == "pass" for j in out[500:]) == 0

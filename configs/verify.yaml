@@ -1,4 +1,4 @@
-# Verification settings (D-041, D-042, D-043). The code and math sections are part of every
+# Verification settings (D-041 to D-045). The code, math and grading sections are part of every
 # verdict unit's fingerprint: changing them refuses to mix verdicts (rerun with --recompute).
 
 code:
@@ -17,8 +17,27 @@ math:
   float_rounding: 6     # math-verify defaults
   numeric_precision: 15
 
+grading:
+  # Truncation policy (D-045): base few-shot outputs are cut at the first stop sequence before
+  # grading, using the stop strings generation used plus these extra ones per task. Add one here
+  # if a base model runs on into the next exemplar in a form the generation stops missed; those
+  # samples are then cut, and not counted as truncated, without regenerating.
+  base_fewshot_extra_stops: {}
+
 passk:
   max_k: 16
   n_bootstrap: 10000
   confidence: 0.95
   seed: 20261201
+
+truncation:
+  # scripts/status.py flags a model x format x task x decoder cell whose truncated share is above
+  # flag_rate, and queues a rerun of only its truncated prompts at these budgets (D-045). The
+  # author set 4096 for math; the other tasks use the same value. A rerun's max_model_len is
+  # raised to its longest input plus the budget, above D-012's 4096 (D-045).
+  flag_rate: 0.05
+  rerun_max_new_tokens:
+    humanevalplus: 4096
+    mbppplus: 4096
+    math500: 4096
+    noveltybench: 4096

@@ -14,6 +14,10 @@ refused unless --recompute deletes the unit's verdicts first.
 
 Only generation shards the generation manifest lists as complete are read, one shard at a
 time, so a run still generating on another machine can be verified as it goes.
+
+Before a verifier sees a sample, the truncation policy (D-045, homog.verify.truncation) cuts
+base few-shot text at its first stop sequence and decides whether the sample is truncated;
+after, a truncated sample with nothing gradable becomes `truncated_no_answer`.
 """
 
 from __future__ import annotations
@@ -42,12 +46,15 @@ from homog.generate.shards import (
 )
 from homog.models.registry import DatasetEntry, DatasetRegistry
 from homog.tasks.prompts import Prompt
+from homog.verify.config import GradingSettings
 from homog.verify.records import Judgement, VerdictRecord, status_of
+from homog.verify.truncation import GRADING_POLICY, apply_policy, graded_record
 
 log = logging.getLogger("homog.verify")
 
 VERDICTS_DIR = RESERVED_RUN_NAME
 VERIFIER_OF_TASK = {"humanevalplus": "code", "mbppplus": "code", "math500": "math"}
+NO_EXTRA_STOPS = GradingSettings()
 
 
 class Verifier(Protocol):
@@ -126,10 +133,15 @@ def _now() -> str:
 
 
 def unit_fingerprint(
-    verifier: Verifier, entry: DatasetEntry, split: str, gen_manifest: Mapping[str, Any]
+    verifier: Verifier,
+    entry: DatasetEntry,
+    split: str,
+    gen_manifest: Mapping[str, Any],
+    extra_stops: Sequence[str] = (),
 ) -> dict[str, Any]:
     return {
         "verifier": verifier.fingerprint(),
+        "grading": {"policy": GRADING_POLICY, "base_fewshot_extra_stops": list(extra_stops)},
         "dataset": {"repo_id": entry.repo_id, "revision": entry.revision, "split": split},
         "generation_fingerprint_hash": gen_manifest["fingerprint_hash"],
     }
@@ -138,6 +150,7 @@ def unit_fingerprint(
 def verdict_row(
     record: Mapping[str, Any], row: int, shard: int, judgement: Judgement, verifier: Verifier
 ) -> dict[str, Any]:
+    """`record` as graded (homog.verify.truncation.graded_record)."""
     j = judgement
     v = VerdictRecord(
         verifier=verifier.name,
@@ -160,7 +173,10 @@ def verdict_row(
         generation_shard=shard,
         generation_row=row,
         finish_reason=record["finish_reason"],
-        truncated=record["finish_reason"] == "length",
+        truncated=record["truncated"],
+        stop_cut=record["stop_cut"],
+        n_tokens=record["n_tokens"],
+        max_tokens=record["decoding"]["max_tokens"],
         status=status_of(j.outcome),
         outcome=j.outcome,
         extraction_method=j.extraction_method,
@@ -198,6 +214,7 @@ def verify_unit(
     split: str,
     prompts: Mapping[str, Prompt],
     opts: VerifyOptions,
+    grading: GradingSettings = NO_EXTRA_STOPS,
 ) -> UnitResult:
     start = time.monotonic()
     gen_manifest = json.loads((unit.path / MANIFEST).read_text(encoding="utf-8"))
@@ -205,7 +222,8 @@ def verify_unit(
     if opts.recompute and not opts.dry_run and out.exists():
         log.info("%s: --recompute deletes %s", unit.label, out)
         shutil.rmtree(out)
-    fp = unit_fingerprint(verifier, entry, split, gen_manifest)
+    extra_stops = grading.extra_stops(entry.task)
+    fp = unit_fingerprint(verifier, entry, split, gen_manifest, extra_stops)
     manifest = open_unit(out, fp, create=not opts.dry_run)
     if not opts.dry_run:
         remove_stale_tmp(out)
@@ -232,13 +250,13 @@ def verify_unit(
             continue
         keep = set(ids)
         rows = [
-            (row, r)
+            (row, graded_record(r, extra_stops))
             for row, r in enumerate(read_jsonl(shard_paths(unit.path, index)[0]))
             if r["prompt_id"] in keep
         ]
         judgements = verifier.verify([r for _, r in rows], prompts)
         verdicts = [
-            verdict_row(r, row, index, j, verifier)
+            verdict_row(r, row, index, apply_policy(j, r["truncated"]), verifier)
             for (row, r), j in zip(rows, judgements, strict=True)
         ]
         write_shard(out, manifest, index, ids, verdicts, None, _now(), extra={"source": source})
@@ -259,6 +277,7 @@ def verify_run(
     make_verifier: Callable[[str], Verifier],
     opts: VerifyOptions,
     select: Callable[[GenUnit, str], bool] = lambda unit, task: True,
+    grading: GradingSettings = NO_EXTRA_STOPS,
 ) -> list[UnitResult]:
     """Verify every selected unit of a run that has a verifier (NoveltyBench has none)."""
     prompt_cache: dict[tuple[str, str], dict[str, Prompt]] = {}
@@ -279,7 +298,7 @@ def verify_run(
             if kind not in verifiers:
                 verifiers[kind] = make_verifier(kind)
             prompts = prompt_cache[(task, split)]
-            r = verify_unit(unit, root, verifiers[kind], entry, split, prompts, opts)
+            r = verify_unit(unit, root, verifiers[kind], entry, split, prompts, opts, grading)
             log.info(
                 "%s: %d new of %d shards, %d verdicts %s (%.1fs)",
                 unit.label, r.n_new, r.n_shards, r.n_verdicts, dict(r.outcomes), r.wall_s,

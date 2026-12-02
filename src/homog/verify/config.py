@@ -1,4 +1,4 @@
-"""Verification settings, read from configs/verify.yaml (D-041 to D-043)."""
+"""Verification settings, read from configs/verify.yaml (D-041 to D-045)."""
 
 from __future__ import annotations
 
@@ -41,10 +41,39 @@ class PassAtKSettings(_Strict):
     seed: int = 20261201
 
 
+class GradingSettings(_Strict):
+    """Extra stop strings applied to base few-shot outputs before grading (D-045), per task.
+
+    For a base model that runs on into the next exemplar in a form the generation stop strings
+    missed; such samples are then cut and not counted as truncated, without regenerating.
+    """
+
+    base_fewshot_extra_stops: dict[str, tuple[str, ...]] = {}
+
+    def extra_stops(self, task: str) -> tuple[str, ...]:
+        return self.base_fewshot_extra_stops.get(task, ())
+
+
+class TruncationSettings(_Strict):
+    """When a cell's truncation is flagged, and the budget its rerun gets (D-045)."""
+
+    flag_rate: float = Field(0.05, ge=0, lt=1)  # flag a cell above this share of samples
+    # max_new_tokens of a rerun, per task; a task left out is not rerun. The rerun's
+    # max_model_len is raised to fit the longest rerun input plus this budget.
+    rerun_max_new_tokens: dict[str, int] = {
+        "humanevalplus": 4096,
+        "mbppplus": 4096,
+        "math500": 4096,
+        "noveltybench": 4096,
+    }
+
+
 class VerifySettings(_Strict):
     code: CodeSettings = CodeSettings()
     math: MathSettings = MathSettings()
+    grading: GradingSettings = GradingSettings()
     passk: PassAtKSettings = PassAtKSettings()
+    truncation: TruncationSettings = TruncationSettings()
 
 
 def load_verify_settings(path: Path) -> VerifySettings:
