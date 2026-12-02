@@ -8,6 +8,10 @@ Extraction, in order:
      up to the end of its math span (`$...$`, `\\(...\\)`, `\\[...\\]`) or sentence.
 Nothing found is an extraction failure (`no_answer`), counted apart from wrong answers.
 
+For a truncated sample (D-045) only a complete answer counts: a closed box (`\\boxed 5` must
+be followed by something), or a stated answer that a closing math delimiter, a sentence end or
+a line break ends before the cutoff ("the answer is 12" at the very end may be "125" cut off).
+
 `canonical` is an aggressive string form used only for a fast exact-match path; equivalence
 beyond it is decided by math-verify (homog.verify.math_check).
 """
@@ -50,7 +54,7 @@ def _braced(text: str, start: int) -> str | None:
     return None
 
 
-def last_boxed(text: str) -> str | None:
+def last_boxed(text: str, complete_only: bool = False) -> str | None:
     matches = list(_BOXED.finditer(text))
     if not matches:
         return None
@@ -61,42 +65,62 @@ def last_boxed(text: str) -> str | None:
         return _braced(text, i + len(rest) - len(stripped))
     if rest[:1] == " ":  # \boxed 5
         token = re.match(r"\s*([^\s$]+)", rest)
-        return token.group(1) if token else None
+        if token is None or (complete_only and token.end() == len(rest)):
+            return None
+        return token.group(1)
     return None
 
 
-def _strip_delimiters(s: str) -> str:
-    """Content of a leading math span; an unclosed span (truncated text) runs to the end."""
+def _delimited(s: str) -> tuple[str, bool]:
+    """(content of a leading math span, whether it is closed). An unclosed span (truncated
+    text) runs to the end; text without a leading delimiter counts as closed."""
     s = s.strip()
     for left, right in _DELIMITERS:
         if s.startswith(left):
             end = s.find(right, len(left))
-            return s[len(left) : end] if end != -1 else s[len(left) :]
-    return s
+            return (s[len(left) : end], True) if end != -1 else (s[len(left) :], False)
+    return s, True
 
 
-def answer_is(text: str) -> str | None:
+def _strip_delimiters(s: str) -> str:
+    return _delimited(s)[0]
+
+
+def _stated(text: str) -> tuple[str, bool] | None:
+    """(answer after the last "the answer is", whether something ends it before the text
+    does: a closing math delimiter, a sentence end followed by more text, or a line break)."""
     matches = list(_ANSWER_IS.finditer(text))
     if not matches:
         return None
-    rest = text[matches[-1].end() :]
-    lines = [line for line in rest.split("\n")]
-    head = lines[0].strip() or next((line.strip() for line in lines[1:] if line.strip()), "")
-    head = head.replace("**", "").strip()
+    lines = text[matches[-1].end() :].split("\n")
+    idx = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if idx is None:
+        return None
+    head = lines[idx].strip().replace("**", "").strip()
+    line_ended = idx < len(lines) - 1
     if head.startswith(("$", "\\(", "\\[")):
-        answer = _strip_delimiters(head)
+        answer, complete = _delimited(head)
     else:
         cut = _SENTENCE_END.search(head)
         answer = head[: cut.start()] if cut else head
+        complete = line_ended or (cut is not None and cut.end() < len(head))
     answer = answer.strip().rstrip(".,;").strip()
-    return answer or None
+    return (answer, complete) if answer else None
 
 
-def extract_answer(text: str) -> AnswerExtraction:
-    boxed = last_boxed(text)
+def answer_is(text: str, complete_only: bool = False) -> str | None:
+    stated = _stated(text)
+    if stated is None or (complete_only and not stated[1]):
+        return None
+    return stated[0]
+
+
+def extract_answer(text: str, truncated: bool = False) -> AnswerExtraction:
+    """The final answer; for a truncated sample, only a complete one (D-045)."""
+    boxed = last_boxed(text, complete_only=truncated)
     if boxed is not None and boxed.strip():
         return AnswerExtraction(boxed.strip(), "boxed")
-    stated = answer_is(text)
+    stated = answer_is(text, complete_only=truncated)
     if stated is not None:
         boxed_inside = last_boxed(stated)
         return AnswerExtraction((boxed_inside or stated).strip(), "answer_is")

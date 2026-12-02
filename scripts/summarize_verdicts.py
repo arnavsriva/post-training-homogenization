@@ -1,7 +1,11 @@
 """Print verdict counts and pass@k (bootstrap CIs) for a verified run.
 
     python scripts/summarize_verdicts.py --verdict-dir <output_root>/verdicts/<run> \
-        [--ks 1 4 16] [--out-csv PREFIX] [--settings configs/verify.yaml]
+        [--rerun-dir <output_root>/verdicts/<run>_rerun] [--ks 1 4 16] [--out-csv PREFIX] \
+        [--settings configs/verify.yaml]
+
+With --rerun-dir (D-045), the truncated prompts of cells above the flag rate also take their
+samples from the rerun, and pass@k is printed both ways with a `differs` column.
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from homog.analysis.truncation import passk_comparison, with_reruns
 from homog.analysis.verdict_summary import compact, load_verdicts, passk_table, verdict_counts
 from homog.verify.config import load_verify_settings
 
@@ -18,17 +23,41 @@ from homog.verify.config import load_verify_settings
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--verdict-dir", type=Path, required=True)
+    p.add_argument("--rerun-dir", type=Path, default=None, help="verdicts of <run>_rerun")
     p.add_argument("--ks", type=int, nargs="*", default=None, help="default: 1..max_k")
     p.add_argument("--settings", type=Path, default=Path("configs/verify.yaml"))
     p.add_argument("--out-csv", default=None, help="write PREFIX_counts.csv and PREFIX_passk.csv")
     args = p.parse_args()
+    settings = load_verify_settings(args.settings)
     verdicts = load_verdicts(args.verdict_dir)
     counts = verdict_counts(verdicts)
-    passk = passk_table(verdicts, load_verify_settings(args.settings).passk, args.ks)
+    passk = passk_table(verdicts, settings.passk, args.ks)
+    fmt = {"float_format": lambda x: f"{x:.3f}", "index": False}
     with pd.option_context("display.width", 250, "display.max_columns", 40):
         print(compact(counts).to_string(index=False))
         print()
-        print(passk.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
+        print(passk.to_string(**fmt))
+        if args.rerun_dir is not None:
+            merged, subs = with_reruns(
+                verdicts, load_verdicts(args.rerun_dir), settings.truncation.flag_rate
+            )
+            print(f"\nWith reruns of truncated prompts (cells above "
+                  f"{settings.truncation.flag_rate:.0%} truncation):")  # fmt: skip
+            for s in subs:
+                print(
+                    f"  {' / '.join(s.cell)}: {s.replaced} of {s.truncated_prompts} truncated "
+                    f"prompts replaced; {s.still_truncated} rerun samples still truncated"
+                )
+            replaced = [s.cell for s in subs if s.replaced]
+            shown = passk_comparison(verdicts, merged, settings.passk, args.ks, replaced)
+            print(shown.to_string(**fmt))
+            n = int(shown["differs"].sum())
+            print(
+                f"\n{n} of {len(shown)} rows differ beyond the CIs"
+                + (": report both." if n else ".")
+            )
+            if args.out_csv:
+                shown.to_csv(f"{args.out_csv}_passk_rerun.csv", index=False)
     if args.out_csv:
         counts.to_csv(f"{args.out_csv}_counts.csv", index=False)
         passk.to_csv(f"{args.out_csv}_passk.csv", index=False)

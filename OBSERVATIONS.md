@@ -3,6 +3,46 @@
 Results and surprises, dated. No study results exist yet; entries are from Hub metadata, the
 literature check and pipeline smoke runs. Anything not checked first-hand is marked UNVERIFIED.
 
+## 2026-12-01: truncation policy (D-045) on the CPU smoke run (no study results yet)
+
+- **Re-verified under D-045, the smoke verdicts change only in how truncation is counted.**
+  The 6 passes and 67 test-level failures are the same. 14 of the 23 earlier extraction
+  failures were truncated samples and are now `truncated_no_answer`: 11 MATH-500 samples with
+  no final answer, and 3 HumanEval+ functions cut off mid-body. The 9 extraction failures left
+  are in finished outputs: the 8 MBPP+ `bell_number` renames and 1 chat HumanEval+ program with
+  an unclosed parenthesis that ended at the `\nprint(` stop string.
+- **The completeness rule changed no math verdict here.** The 6 truncated base few-shot
+  MATH-500 samples that already had an answer had it in a closed box, so they are still graded
+  (all wrong). None ended in a bare "the answer is ...".
+- **Truncation rates at 384 tokens** go from 0 (MBPP+, both formats) to 0.75 (base few-shot
+  MATH-500, native). 7 of 12 cells are above 5%. `status.py` queues one rerun config for the
+  model: 4 prompts (2 HumanEval+, 2 MATH-500). At 4096 new tokens it would need
+  max_model_len 5076 (longest input 980 tokens, base few-shot).
+- **The rerun path works end to end on CPU.** The rerun budget was set to 768 tokens in a
+  scratch settings file (the repo default is 4096, too slow on a laptop CPU). It covered 4
+  prompts x 2 formats x 2 decoders x k = 4 = 64 samples, with 9.5 min of generation.
+  - All 64 rerun samples reproduce their original text up to the old cutoff and then continue
+    it (same seeds, CPU backend). The comparison therefore changes only the budget.
+  - After swapping the reruns in, 11 samples in the flagged cells still hit 768 tokens. 5 of
+    them are the base few-shot MATH-500 run-ons below.
+  - pass@k changed in one cell only: chat MATH-500 deployed, where pass@1 went from 0.125 to
+    0.25 and pass@4 from 0.50 to 1.00. With 2 prompts, nothing falls outside the original's
+    CI.
+- **Grading cut no base few-shot sample at a stop sequence** (`stop_cut` is 0 everywhere).
+  The backend already stops at those strings. The cut only matters for a stop string added
+  after generation.
+- **Base few-shot MATH-500 run-ons slip past the stop string.** 8 of 16 base few-shot
+  MATH-500 samples hit the budget. In 6 of them the model closed its `\boxed{}` answer and then
+  went straight on with another problem's solution, often an exemplar's ("To determine the
+  value of f(-2) + f(-1) + f(0)..."). It never wrote the `\nProblem:` header that the stop
+  string catches.
+  - Under D-045 as built, these samples count as truncated. They are graded on their last box,
+    which here is still their own answer, because the run-on was cut before it boxed anything.
+  - A run-on that reaches its own box would be graded on the other problem's answer.
+  - A grading-cut option is in D-045 (PROPOSED). The smoke model is a 0.5B instruct model in a
+    format it was not trained for, so how often Olmo/Llama base models do this is UNVERIFIED
+    until the throughput run.
+
 ## 2026-12-01: task loaders and verifiers (CPU smoke only; no study results yet)
 
 - **The EvalPlus harnesses on the Hub mostly hold, with two exceptions.** Running every

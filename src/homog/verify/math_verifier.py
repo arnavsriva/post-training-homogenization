@@ -14,7 +14,7 @@ from homog.verify.math_check import MathJob, MathResult, check
 from homog.verify.pool import KillablePool
 from homog.verify.records import Judgement
 
-MATH_VERIFIER_VERSION = "math-1"
+MATH_VERIFIER_VERSION = "math-2"  # 2: complete answers only when truncated (D-045)
 MATH_TASKS = frozenset({"math500"})
 
 
@@ -62,7 +62,11 @@ class MathVerifier:
     def verify(
         self, records: Sequence[Mapping[str, Any]], prompts: Mapping[str, Prompt]
     ) -> list[Judgement]:
-        extractions = [extract_answer(r["assistant_text"] + r["text"]) for r in records]
+        """`records` as graded by the stage: text cut at stops, `truncated` set (D-045)."""
+        extractions = [
+            extract_answer(r["assistant_text"] + r["text"], truncated=r["truncated"])
+            for r in records
+        ]
         golds = [prompts[r["prompt_id"]].metadata["answer"] for r in records]
         pairs = list(
             dict.fromkeys(

@@ -9,6 +9,7 @@ from typing import Any
 import pandas as pd
 
 from homog.generate.shards import MANIFEST, completed_shard_files, read_jsonl
+from homog.verify.truncation import graded_text
 
 
 def load_records(experiment_dir: Path) -> list[dict[str, Any]]:
@@ -37,7 +38,7 @@ def summarize_records(records: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
             "task": f"{r['task']}-{r['split']}",
             "decoder": r["decoding"]["name"],
             "n_tokens": r["n_tokens"],
-            "truncated": r["finish_reason"] == "length",
+            "truncated": graded_text(r).truncated,  # D-045
             "shard": r["_shard"],
             "shard_wall_s": r["timing"]["shard_wall_s"],
             "shard_output_tokens": r["timing"]["shard_output_tokens"],
