@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-VERDICT_SCHEMA_VERSION = 2  # 2: truncation policy fields (D-045)
+VERDICT_SCHEMA_VERSION = 1
 
 Status = Literal["pass", "fail", "extraction_failed"]
 Outcome = Literal[
@@ -19,9 +19,7 @@ Outcome = Literal[
     "memory",
     "crashed",
     "checker_error",
-    # cut off at the token budget with no complete answer before the cutoff (D-045)
-    "truncated_no_answer",
-    # nothing to judge in a finished output (kept apart from wrong answers)
+    # nothing to judge (kept apart from wrong answers)
     "no_code",
     "syntax_error",
     "missing_entry_point",
@@ -84,12 +82,8 @@ class VerdictRecord(_Strict):
     seed: int
     generation_shard: int
     generation_row: int  # line of the sample in its generation shard
-    finish_reason: str  # as generation reported it
-    # finish_reason == "length" and no stop sequence found at grading (D-045)
-    truncated: bool
-    stop_cut: str | None  # base few-shot: the stop string grading cut the text at
-    n_tokens: int  # generated tokens
-    max_tokens: int  # the sample's token budget
+    finish_reason: str
+    truncated: bool  # finish_reason == "length"
     # the verdict
     status: Status
     outcome: Outcome

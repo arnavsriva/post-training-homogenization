@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 import torch
 
+from homog.generate.backend_hf import first_stop
 from homog.generate.backend_vllm import convert_completion, position_logprobs
 from homog.generate.entropy import TokenStats, summarize, topk_token_stats
 from homog.generate.sampling import sampling_probs
-from homog.generate.stops import first_stop
 
 PROBS = torch.tensor([[0.5, 0.3, 0.15, 0.05]])
 LOGITS = PROBS.log()

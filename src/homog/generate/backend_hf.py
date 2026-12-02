@@ -15,8 +15,13 @@ import torch
 
 from homog.generate.entropy import topk_token_stats
 from homog.generate.sampling import sampling_probs
-from homog.generate.stops import first_stop
 from homog.generate.types import GenRequest, GenSample
+
+
+def first_stop(text: str, stops: Sequence[str]) -> tuple[int, str] | None:
+    """(index, stop string) of the earliest stop-string match in `text`, if any."""
+    hits = [(i, s) for s in stops if s and (i := text.find(s)) >= 0]
+    return min(hits) if hits else None
 
 
 class HFBackend:

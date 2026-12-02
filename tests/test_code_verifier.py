@@ -15,7 +15,6 @@ from verify_fixtures import (
     HE_SOLUTION,
     find_zero_prompt,
     gen_record,
-    graded,
     humaneval_prompt,
     mbpp_prompt,
 )
@@ -33,7 +32,7 @@ def _verify(prompt: Prompt, samples: list[tuple[str, str]], v: CodeVerifier | No
     records = [
         gen_record(prompt.task, prompt.id, text, i, fmt) for i, (fmt, text) in enumerate(samples)
     ]
-    return v.verify(graded(records), {prompt.id: prompt})
+    return v.verify(records, {prompt.id: prompt})
 
 
 def test_humaneval_correct_incorrect_and_unparseable() -> None:

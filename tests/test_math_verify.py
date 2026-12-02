@@ -5,7 +5,7 @@ from homog.verify.config import MathSettings
 from homog.verify.math_answer import answer_is, canonical, extract_answer, last_boxed
 from homog.verify.math_check import MathJob, check
 from homog.verify.math_verifier import MathVerifier
-from verify_fixtures import gen_record, graded, math_prompt
+from verify_fixtures import gen_record, math_prompt
 
 
 def test_last_boxed_balances_braces_and_takes_the_final_box() -> None:
@@ -71,7 +71,7 @@ def test_math_verifier_correct_incorrect_and_unparseable() -> None:
     ]
     records = [gen_record("math500", p.id, t, i) for i, t in enumerate(texts)]
     v = MathVerifier(MathSettings(), workers=0)
-    out = v.verify(graded(records), {p.id: p})
+    out = v.verify(records, {p.id: p})
     assert [j.outcome for j in out] == ["pass", "pass", "wrong_answer", "no_answer", "pass"]
     assert [j.extraction_method for j in out] == ["boxed", "answer_is", "boxed", None, "boxed"]
     assert [j.cache_hit for j in out] == [False, False, False, False, True]

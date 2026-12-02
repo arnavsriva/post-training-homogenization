@@ -13,8 +13,6 @@ from homog.models.registry import PromptFormat
 
 PLACEHOLDER = "{prompt}"
 RESERVED_RUN_NAME = "verdicts"  # <output_root>/verdicts/ holds verification output
-RERUNS_DIR = "reruns"  # <output_root>/reruns/ holds queued rerun configs (D-045)
-RESERVED_RUN_NAMES = frozenset({RESERVED_RUN_NAME, RERUNS_DIR})
 OUTPUT_ROOT_ENV = "HOMOG_OUTPUT_ROOT"
 
 
@@ -167,17 +165,6 @@ class TaskRef(_Strict):
     split: str | None = None
     n_prompts: int | None = Field(default=None, gt=0)  # seeded subset; None = all prompts
     subset_seed: int = 0
-    # Exactly these prompts, run in dataset order (the truncation reruns of D-045).
-    prompt_ids: tuple[str, ...] | None = None
-
-    @model_validator(mode="after")
-    def _one_selection(self) -> TaskRef:
-        if self.prompt_ids is not None:
-            if self.n_prompts is not None:
-                raise ValueError("give `n_prompts` or `prompt_ids`, not both")
-            if not self.prompt_ids or len(set(self.prompt_ids)) != len(self.prompt_ids):
-                raise ValueError("`prompt_ids` must be non-empty and unique")
-        return self
 
 
 class VllmOptions(_Strict):
@@ -217,8 +204,8 @@ class ExperimentConfig(_Strict):
     @field_validator("name")
     @classmethod
     def _not_reserved(cls, v: str) -> str:
-        if v in RESERVED_RUN_NAMES:
-            raise ValueError(f"{v!r} is reserved: <output_root>/{v}/ is not a run (D-043, D-045)")
+        if v == RESERVED_RUN_NAME:
+            raise ValueError(f"{v!r} is reserved: verdicts live in <output_root>/{v}/ (D-043)")
         return v
 
     @model_validator(mode="after")

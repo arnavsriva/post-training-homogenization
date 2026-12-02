@@ -21,7 +21,7 @@ configs/             models.yaml (lineages, pinned SHAs), datasets.yaml, decodin
                      prompts.yaml, compute.yaml, verify.yaml, experiments/
 src/homog/           models/ generate/ tasks/ verify/ metrics/ analysis/
 scripts/             thin CLIs (verify_hub, generate, preview_inputs, summarize_run,
-                     verify, summarize_verdicts, status)
+                     verify, summarize_verdicts)
 notebooks/           Colab runners
 tests/               offline pytest suite
 paper/               related_work.md, drafts
@@ -99,7 +99,7 @@ verifies) are opt-in:
 
 Code samples (HumanEval+, MBPP+) run against EvalPlus' tests in sandboxed subprocesses; MATH-500
 answers are extracted and checked with math-verify; NoveltyBench is not verified (Q-004).
-Settings are in `configs/verify.yaml` (D-041 to D-045).
+Settings are in `configs/verify.yaml` (D-041 to D-044).
 
 ```bash
 .venv/bin/python -m homog.verify --config configs/experiments/smoke_cpu.yaml --output-root outputs/generations
@@ -110,33 +110,13 @@ Same filters as generation (`--model`, `--task`, `--decoding`, `--limit N`), plu
 Verdicts go to `<output_root>/verdicts/<run name>/`, mirroring the generation units: verdict
 shard i judges generation shard i, sample by sample, and resumes the same way. Each verdict
 has a `status` (pass, fail, extraction_failed) and an `outcome` (wrong_answer, runtime_error,
-timeout, memory, crashed, checker_error, truncated_no_answer; or no_code, syntax_error,
-missing_entry_point, no_answer), plus `truncated`, the extracted program or answer, and whether
-the task's reference solution passed on this machine. Counts with the truncation rate, and
-pass@k (unbiased estimator, bootstrap 95% CIs over prompts):
+timeout, memory, crashed, checker_error; or no_code, syntax_error, missing_entry_point,
+no_answer), plus `truncated`, the extracted program or answer, and whether the task's reference
+solution passed on this machine. Counts and pass@k (unbiased estimator, bootstrap 95% CIs over
+prompts):
 
 ```bash
 .venv/bin/python scripts/summarize_verdicts.py --verdict-dir outputs/generations/verdicts/smoke_cpu --ks 1 4
-```
-
-### Truncation (D-045)
-
-Truncated samples (cut off at the token budget) stay in pass@k and are graded as they are: they
-pass only with a complete answer before the cutoff, and otherwise fail as `truncated_no_answer`,
-never as an extraction failure. Base few-shot outputs are first cut at their first stop
-sequence; a sample cut there is not truncated. `status.py` prints each cell's truncation rate
-from the generation shards, flags cells above 5%, and queues a rerun of only their truncated
-prompts at 4096 new tokens, as configs under `<output_root>/reruns/<run>/`:
-
-```bash
-.venv/bin/python scripts/status.py --config configs/experiments/smoke_cpu.yaml --output-root outputs/generations
-```
-
-Generate and verify each queued config like any experiment (it writes the run `<run>_rerun`),
-then print pass@k with the reruns swapped in, next to the original:
-
-```bash
-.venv/bin/python scripts/summarize_verdicts.py --verdict-dir outputs/generations/verdicts/smoke_cpu --rerun-dir outputs/generations/verdicts/smoke_cpu_rerun
 ```
 
 List a task's prompts in their fixed order (stable ids), e.g. for a pilot:

@@ -158,9 +158,7 @@ def main(argv: Sequence[str] | None = None, load_prompts: PromptLoader | None = 
         return MathVerifier(settings.math, args.workers if args.workers > 1 else 0)
 
     start = time.monotonic()
-    results = verify_run(
-        root, config.name, datasets, load_prompts, make_verifier, opts, select, settings.grading
-    )
+    results = verify_run(root, config.name, datasets, load_prompts, make_verifier, opts, select)
     wall = time.monotonic() - start
     for r in results:
         verb = "pending" if args.dry_run else "new"

@@ -75,13 +75,6 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   published harnesses in sandboxed subprocesses (D-041); MATH-500 uses our extraction plus
   math-verify (D-042). Extraction failures are recorded apart from test failures.
   `scripts/summarize_verdicts.py` prints counts and pass@k with bootstrap CIs (D-044).
-- Truncation (D-045, the author's Q-001 decision): truncated samples stay in pass@k (n fixed)
-  and pass only with a complete answer before the cutoff, else `truncated_no_answer` (a fail,
-  not an extraction failure). Base few-shot text is cut at its first stop sequence before
-  grading. `scripts/status.py --config X.yaml` flags cells above 5% truncation and queues
-  reruns of only the truncated prompts at 4096 new tokens to `<output_root>/reruns/<run>/`;
-  `summarize_verdicts.py --rerun-dir` reports pass@k both ways. The reruns' max_model_len above
-  4096 awaits the author's OK.
 - Prompts: one `Prompt(id, task, text, metadata)` type; dataset order and ids (D-040).
 - Proposed run order under the budget: Q-009 in DECISIONS.md.
 
@@ -142,7 +135,7 @@ configs/      models.yaml, datasets.yaml, decoding.yaml, prompts.yaml, compute.y
               verify.yaml, experiments/*.yaml
 src/homog/    models/ generate/ tasks/ verify/ metrics/ analysis/
 scripts/      CLIs: verify_hub, generate (= python -m homog.generate), preview_inputs,
-              summarize_run, verify (= python -m homog.verify), summarize_verdicts, status
+              summarize_run, verify (= python -m homog.verify), summarize_verdicts
 notebooks/    Colab runners
 tests/        offline pytest suite
 paper/        related_work.md, drafts

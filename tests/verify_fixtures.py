@@ -14,7 +14,6 @@ from typing import Any
 from homog.generate.shards import open_unit, write_shard
 from homog.models.registry import DatasetEntry
 from homog.tasks.prompts import Prompt, mbppplus_entry_point, mbppplus_prompt
-from homog.verify.truncation import graded_record
 
 ASSERTION = """
 import numpy as np
@@ -177,14 +176,9 @@ def gen_record(
     prompt_format: str = "chat",
     finish_reason: str = "stop",
     model_id: str = "org/model",
-    decoder: str = "native",
-    stop: tuple[str, ...] = (),
-    max_tokens: int = 384,
-    n_input_tokens: int = 100,
 ) -> dict[str, Any]:
-    """The fields of a generation record that verification and the status scan read."""
+    """The fields of a generation record that verification reads."""
     code = task in ("humanevalplus", "mbppplus")
-    n_tokens = max_tokens if finish_reason == "length" else min(max_tokens, 1 + len(text) // 4)
     return {
         "experiment": "exp",
         "model_id": model_id,
@@ -199,19 +193,12 @@ def gen_record(
         "prompt_id": prompt_id,
         "prompt_format": prompt_format,
         "assistant_text": PREFILL if code and prompt_format == "chat" else "",
-        "decoding": {"name": decoder, "stop": list(stop), "max_tokens": max_tokens},
-        "n_input_tokens": n_input_tokens,
+        "decoding": {"name": "native"},
         "sample_idx": sample_idx,
         "seed": 1,
         "text": text,
-        "n_tokens": n_tokens,
         "finish_reason": finish_reason,
     }
-
-
-def graded(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Records as the stage hands them to a verifier (D-045)."""
-    return [graded_record(r) for r in records]
 
 
 # --- a fake generation run on disk ------------------------------------------------------------

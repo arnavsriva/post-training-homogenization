@@ -19,7 +19,6 @@ from homog.generate.config import (
     ExperimentConfig,
     ModelRef,
     PromptRegistry,
-    TaskRef,
     load_decoder_registry,
     load_prompt_registry,
 )
@@ -178,23 +177,10 @@ def select_tasks(
             task=ref.task,
             split=split,
             dir_name=ref.task if entry.is_default_split(split) else f"{ref.task}-{split}",
-            prompts=tuple(_selected(pool, ref)),
+            prompts=tuple(select_subset(pool, ref.n_prompts, ref.subset_seed)),
             exemplars=exemplars,
         )
     return out
-
-
-def _selected(pool: Sequence[Prompt], ref: TaskRef) -> list[Prompt]:
-    if ref.prompt_ids is None:
-        return select_subset(pool, ref.n_prompts, ref.subset_seed)
-    unknown = set(ref.prompt_ids) - {p.id for p in pool}
-    if unknown:
-        raise ValueError(
-            f"{ref.task}: prompt_ids not among the evaluation prompts (unknown, or a few-shot "
-            f"exemplar): {sorted(unknown)}"
-        )
-    wanted = set(ref.prompt_ids)
-    return [p for p in pool if p.id in wanted]
 
 
 def model_dir(root: Path, config: ExperimentConfig, spec: ModelSpec, fmt: PromptFormat) -> Path:
