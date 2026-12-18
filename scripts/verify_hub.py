@@ -3,7 +3,8 @@
 
 Reports existence, access (gated repos), commit SHA, parameter count, weight size,
 license, chat-template presence, the intermediate RL checkpoint branches, and the
-results of discovery searches. Read-only; downloads no weights.
+results of discovery searches. Also checks the embedders and classifier the diversity
+metrics load (configs/metrics.yaml). Read-only; downloads no weights.
 
 Usage:
     python scripts/verify_hub.py --out-md outputs/hub/verify_hub.md \
@@ -23,6 +24,7 @@ from pathlib import Path
 import huggingface_hub
 from huggingface_hub import HfApi
 
+from homog.metrics.config import load_metrics_settings, metric_repos
 from homog.models.hub import (
     RepoReport,
     discover_datasets,
@@ -49,13 +51,22 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def build_report(
-    api: HfApi, models: ModelRegistry, datasets: DatasetRegistry, checkpoint_detail: bool
+    api: HfApi,
+    models: ModelRegistry,
+    datasets: DatasetRegistry,
+    checkpoint_detail: bool,
+    extra_models: list[tuple[str, str, str]] | None = None,
 ) -> HubReport:
     model_reports = []
     for model_id, revision, required in models.unique_models():
         print(f"[model] {model_id}@{revision}", file=sys.stderr)
         r = inspect_model(api, model_id, revision, required)
         r.roles = models.roles(model_id)
+        model_reports.append(r)
+    for model_id, revision, role in extra_models or []:
+        print(f"[metric model] {model_id}@{revision}", file=sys.stderr)
+        r = inspect_model(api, model_id, revision, True)
+        r.roles = [role]
         model_reports.append(r)
 
     series_reports = []
@@ -115,6 +126,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--models", type=Path, default=REPO_ROOT / "configs" / "models.yaml")
     p.add_argument("--datasets", type=Path, default=REPO_ROOT / "configs" / "datasets.yaml")
+    p.add_argument("--metrics", type=Path, default=REPO_ROOT / "configs" / "metrics.yaml")
     p.add_argument("--out-md", type=Path, default=None, help="also write Markdown here")
     p.add_argument("--out-json", type=Path, default=None, help="also write JSON here")
     p.add_argument(
@@ -132,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
         load_model_registry(args.models),
         load_dataset_registry(args.datasets),
         checkpoint_detail=not args.no_checkpoint_detail,
+        extra_models=metric_repos(load_metrics_settings(args.metrics)),
     )
     markdown = render_markdown(report)
     print(markdown)

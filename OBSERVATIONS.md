@@ -3,6 +3,52 @@
 Results and surprises, dated. No study results exist yet; entries are from Hub metadata, the
 literature check and pipeline smoke runs. Anything not checked first-hand is marked UNVERIFIED.
 
+## 2026-12-18: diversity metrics (D-046 to D-053) on hand-written sets and the CPU smoke run (no study results yet)
+
+- **Raw-code embeddings do not separate strategies; normalized code does.** On the 86
+  hand-written code pairs (`scripts/calibrate_strategy_thresholds.py`, UniXcoder):
+  - Raw source: same-strategy distances 0.12-0.36, different 0.075-0.55. No threshold beats
+    labelling every pair "different" (accuracy 0.84). Comments, names and docstrings dominate
+    the embedding.
+  - After AST normalization: same-strategy median 0.015. At the chosen 0.08, accuracy 0.93,
+    kappa 0.73, with 10/14 same-strategy pairs merged and 70/72 different pairs kept apart.
+  - The AST hash is strict: it merges only 4/14 same-strategy pairs. The other 10 differ in
+    small structure: `total += i` against `acc = acc + k`, swapped operands
+    (`n + f(n - 1)` against `f(m - 1) + m`), or an intermediate variable before `return`. It
+    never merges different strategies (72/72).
+- **Math strategy clustering is weak.** On 42 hand-written pairs (GTE, answer removed),
+  same-method paraphrases span 0.137-0.341 and different methods start at 0.146. The best
+  threshold reaches accuracy 0.81, against 0.76 for labelling every pair different; at 0.16,
+  kappa is 0.29. The math strategy metric should not carry a claim before Q-013's annotation.
+- **The NoveltyBench v1.0 classifier is reproduced exactly, and is fragile on short texts.**
+  - Ids match sentencepiece, and our scores match the reference per-pair code to 1e-7.
+  - "The cat sat on the mat." against "Stock markets fell sharply on Tuesday." scores 0.105,
+    just above the 0.102 threshold. Partitioning that pair, a paraphrase of the first and a
+    duplicate therefore gives one class. The paraphrase pair scores 0.588; two unrelated
+    multi-line texts score 0.083.
+  - The classifier was trained on full generations, and one-line inputs are out of
+    distribution. How it behaves on real NoveltyBench responses, which are mostly longer, is
+    UNVERIFIED until the first real run.
+- **On the smoke run** (Qwen2.5-0.5B, 2 prompts per task, 4 samples, 2 formats x 2 decoders,
+  `outputs/verify_v1`):
+  - The stage computed all 16 units in 25.7 s on the laptop CPU, models included. A re-run
+    is a no-op (0.7 s, no embedding computed). The cache is 408 KB.
+  - Strategy metrics are almost all undefined: only one cell-prompt has c >= 2 (chat, native,
+    MATH-500 `test/algebra/2232.json`: 2 correct, 1 cluster). The report shows every strategy
+    row as n/a (0 paired prompts), which is the intended behaviour.
+  - The length-control slope cannot be fit here (2 prompts x 2 cells = 0 residual df). The
+    first build printed a "length-controlled" Vendi of -2.1, which led to the
+    `min_length_df` guard (D-051).
+  - Example values (not results, given the model and the 2 prompts): NoveltyBench native
+    distinct-classes is 4 of 4 in both formats; Self-BLEU is 0.045 for base_fewshot against
+    0.122 for chat.
+- **Pre-existing environment conflict, found while pinning the metric dependencies.** The
+  committed `requirements-colab.txt` does not resolve: `numpy==2.4.6` (requirements-verify.txt)
+  against vllm 0.34.0 -> mistral-common 1.13.x -> `numpy<2.4` (`uv pip compile`, Python 3.11
+  and 3.12, linux x86_64). `notebooks/colab_generate.ipynb`'s `pip install -r
+  requirements-colab.txt` would therefore fail. The new metric pins resolve with vllm once
+  numpy is relaxed to `<2.4` (numpy 2.3.5 selected). Not fixed in this step.
+
 ## 2026-12-01: truncation policy (D-045) on the CPU smoke run (no study results yet)
 
 - **Re-verified under D-045, the smoke verdicts change only in how truncation is counted.**

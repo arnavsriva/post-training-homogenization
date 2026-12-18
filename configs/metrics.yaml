@@ -1,0 +1,65 @@
+# Diversity-metric settings (D-046 to D-052). Everything here except `aggregate` is part of
+# every metric unit's fingerprint: changing it refuses to mix metric shards (rerun
+# `python -m homog.metrics` with --recompute; cached embeddings are reused).
+
+embedders:
+  # Text: GTE-ModernBERT (Apache-2.0; 8,192-token window, so long reasoning is not cut). CLS
+  # pooling, L2-normalized, as its model card prescribes (D-047).
+  text:
+    repo_id: Alibaba-NLP/gte-modernbert-base
+    revision: e7f32e3c00f91d699e8c43b53106206bcc72bb22
+    pooling: cls
+    max_length: 8192
+    max_batch_tokens: 32768
+  # Code: UniXcoder (Apache-2.0), encoder-only mode, mean over all tokens, as in Microsoft's
+  # reference class (unixcoder.py); its asserted window is < 1024 tokens (D-047).
+  code:
+    repo_id: microsoft/unixcoder-base
+    revision: 5604afdc964f6c53782a6813140ade5216b99006
+    pooling: unixcoder_mean
+    max_length: 1023
+    max_batch_tokens: 32768
+
+# NoveltyBench v1.0 partition (D-048): its released DeBERTa classifier, the first 128 tokens of
+# each response, equivalent when P(same) > 0.102, greedy first-head assignment (src/partition.py
+# at novelty-bench commit 64a23be6b18e).
+partition:
+  repo_id: yimingzhang/deberta-v3-large-generation-similarity
+  revision: 4e11444c12adf9837e58ae1e598472c45b1d3bd9
+  tokenizer_repo_id: microsoft/deberta-v3-large
+  tokenizer_revision: 64a8c8eab3e352a784c658aef62be1662607476f
+  max_length: 128
+  threshold: 0.102
+  batch_size: 32
+
+lexical:
+  distinct_n: [1, 2, 3]      # Li et al. (2016): distinct n-grams / total tokens
+  self_bleu_max_n: 4         # Texygen's sentence_bleu, uniform weights up to 4-grams
+  pos_ngram_n: 6             # Shaib et al. (2024b) templates are POS n-grams with n = 6
+  spacy_model: en_core_web_sm
+
+strategy:
+  # Average-linkage clustering on cosine distance, merged while the average distance is at most
+  # the threshold. PROVISIONAL values from hand-written examples (OBSERVATIONS 2026-12-18);
+  # recalibrate with scripts/score_annotations.py once the human labels exist (D-050).
+  code_cluster_threshold: 0.08
+  math_cluster_threshold: 0.16
+  # Correct samples that hit the token budget (D-045) are counted; the author has not decided
+  # this yet (Q-001's remainder), so it is a switch.
+  include_truncated: true
+
+# Which metric families run on which task (spec: lexical and distinct-output metrics are for the
+# open-ended task; strategy metrics for code and math; semantic metrics everywhere).
+tasks:
+  humanevalplus: {view: program, embedder: code, strategy: code}
+  mbppplus: {view: program, embedder: code, strategy: code}
+  math500: {view: response, embedder: text, strategy: math}
+  noveltybench: {view: response, embedder: text, lexical: true, partition: true}
+
+# Aggregation only (not fingerprinted): bootstrap over prompts, paired across the cells of a
+# comparison group (same task and decoder), and the length covariate (D-051).
+aggregate:
+  n_bootstrap: 10000
+  confidence: 0.95
+  seed: 20261218
+  min_length_df: 10  # residual df of the length-control fit; fewer -> length control n/a

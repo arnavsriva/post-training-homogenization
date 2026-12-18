@@ -14,7 +14,9 @@ from homog.models.registry import PromptFormat
 PLACEHOLDER = "{prompt}"
 RESERVED_RUN_NAME = "verdicts"  # <output_root>/verdicts/ holds verification output
 RERUNS_DIR = "reruns"  # <output_root>/reruns/ holds queued rerun configs (D-045)
-RESERVED_RUN_NAMES = frozenset({RESERVED_RUN_NAME, RERUNS_DIR})
+METRICS_DIR = "metrics"  # <output_root>/metrics/ holds diversity metrics (D-052)
+EMBEDDINGS_DIR = "embeddings"  # <output_root>/embeddings/ caches embeddings (D-047)
+RESERVED_RUN_NAMES = frozenset({RESERVED_RUN_NAME, RERUNS_DIR, METRICS_DIR, EMBEDDINGS_DIR})
 OUTPUT_ROOT_ENV = "HOMOG_OUTPUT_ROOT"
 
 
@@ -218,7 +220,7 @@ class ExperimentConfig(_Strict):
     @classmethod
     def _not_reserved(cls, v: str) -> str:
         if v in RESERVED_RUN_NAMES:
-            raise ValueError(f"{v!r} is reserved: <output_root>/{v}/ is not a run (D-043, D-045)")
+            raise ValueError(f"{v!r} is reserved: <output_root>/{v}/ is not a run (D-052)")
         return v
 
     @model_validator(mode="after")

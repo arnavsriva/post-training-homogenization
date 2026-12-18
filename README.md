@@ -18,10 +18,11 @@ CLAUDE.md            project brief + coding conventions (read first)
 DECISIONS.md         every design decision, dated, with rejected alternatives; Hub snapshot
 OBSERVATIONS.md      results and surprises
 configs/             models.yaml (lineages, pinned SHAs), datasets.yaml, decoding.yaml,
-                     prompts.yaml, compute.yaml, verify.yaml, experiments/
+                     prompts.yaml, compute.yaml, verify.yaml, metrics.yaml, experiments/
 src/homog/           models/ generate/ tasks/ verify/ metrics/ analysis/
 scripts/             thin CLIs (verify_hub, generate, preview_inputs, summarize_run,
-                     verify, summarize_verdicts, status)
+                     verify, summarize_verdicts, status, metrics, summarize_metrics,
+                     make_annotation_set, score_annotations, calibrate_strategy_thresholds)
 notebooks/           Colab runners
 tests/               offline pytest suite
 paper/               related_work.md, drafts
@@ -139,6 +140,44 @@ then print pass@k with the reruns swapped in, next to the original:
 .venv/bin/python scripts/summarize_verdicts.py --verdict-dir outputs/generations/verdicts/smoke_cpu --rerun-dir outputs/generations/verdicts/smoke_cpu_rerun
 ```
 
+## Diversity metrics
+
+After verification, compute every diversity metric (D-046 to D-053) per prompt:
+- semantic: Vendi and mean cosine distance;
+- open-ended lexical and template: distinct-n, Self-BLEU, compression ratios, POS 6-grams;
+- NoveltyBench v1.0 distinct classes;
+- strategy diversity among correct solutions: normalized-AST hashes and embedding clusters
+  for code, clusters of the answer-stripped reasoning for math.
+
+It loads three small models from the Hub (UniXcoder, GTE-ModernBERT, a DeBERTa classifier; about
+2.5 GB, float32), caches embeddings under `<output_root>/embeddings/`, and prints each metric
+raw and length-controlled with paired bootstrap CIs:
+
+```bash
+.venv/bin/python -m homog.metrics --config configs/experiments/smoke_cpu.yaml --output-root outputs/generations
+```
+
+Reprint the report, or write it as CSV:
+
+```bash
+.venv/bin/python scripts/summarize_metrics.py --metrics-dir outputs/generations/metrics/smoke_cpu
+```
+
+The strategy thresholds are provisional (D-050). Reproduce their calibration on the hand-written
+sets, then build and score the human validation set (two annotators, kappa; Q-013):
+
+```bash
+.venv/bin/python scripts/calibrate_strategy_thresholds.py
+```
+
+```bash
+.venv/bin/python scripts/make_annotation_set.py --config configs/experiments/X.yaml --out-dir annotation/code
+```
+
+```bash
+.venv/bin/python scripts/score_annotations.py --key annotation/code/key.csv --annotations annotation/code/annotator_1.csv annotation/code/annotator_2.csv
+```
+
 List a task's prompts in their fixed order (stable ids), e.g. for a pilot:
 
 ```bash
@@ -147,8 +186,8 @@ List a task's prompts in their fixed order (stable ids), e.g. for a pilot:
 
 ## Check the Hub
 
-Verifies every repo and revision in `configs/models.yaml` and `configs/datasets.yaml`. It is
-read-only and downloads no weights; gated repos (Llama 3.1) need an HF token with access.
+Verifies every repo and revision in `configs/models.yaml` and `configs/datasets.yaml`, and the
+metric models in `configs/metrics.yaml`. It is read-only and downloads no weights; gated repos (Llama 3.1) need an HF token with access.
 
 ```bash
 .venv/bin/python scripts/verify_hub.py --out-md outputs/hub/verify_hub.md --out-json outputs/hub/verify_hub.json

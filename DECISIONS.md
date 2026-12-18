@@ -883,6 +883,251 @@ CPU runtime; hand-written correct, incorrect and unparseable tests for each task
 
 ---
 
+## B6. Decisions made while building the diversity metrics (2026-12-18)
+
+The author's spec for this step: each metric a pure function over one prompt's k samples
+returning a scalar, aggregated over prompts with bootstrap CIs, each docstring citing its
+source. The metrics are semantic (embedding Vendi and mean pairwise cosine distance),
+lexical/template (distinct-1/2/3, Self-BLEU, gzip compression ratio, POS n-gram diversity with
+spaCy), NoveltyBench-style distinct classes, and strategy diversity among correct code and
+math solutions. Every metric is reported raw and length-controlled. The step also includes a
+150-pair annotation kit with kappa scoring, and the tests listed in the spec.
+
+### D-046 Per-prompt metric records; aggregation is a paired percentile bootstrap over prompts. ADOPTED
+- **Unit.** `homog.metrics.prompt_metrics.prompt_metrics` computes every metric of one prompt's
+  samples. Each metric is a pure function in `homog.metrics.diversity` (or `code_strategy`,
+  `math_strategy`), with its source cited in the docstring. A metric that is undefined for a
+  prompt is None (fewer than 2 usable samples, or no text). It is never 0.
+- **Which metrics each task gets** (`configs/metrics.yaml`):
+  - every task: Vendi and mean cosine distance;
+  - NoveltyBench: the lexical and template metrics and distinct classes;
+  - code and math: the strategy metrics.
+- **What text each metric sees.** Responses are taken as graded (D-045: cut at the first stop
+  for base few-shot); truncated samples are kept.
+  - Code: the semantic view is the verifier's extracted program, normalized as in D-050.
+    Samples without a program are left out; the record keeps the indices it used.
+  - Math and NoveltyBench: the graded response.
+- **Aggregation** (`homog.analysis.diversity_summary`).
+  - Cells (checkpoint x format) are compared within a group of the same task and decoder.
+  - For each metric, a group uses the prompts on which it is defined in every cell. This
+    paired set keeps cells comparable when, say, one checkpoint solves fewer problems.
+  - The report gives the paired count and each cell's own defined count.
+  - CI: 95% percentile bootstrap with 10,000 resamples. The same resampled prompts are used
+    for every cell of a group, so differences between cells keep their pairing.
+  - A metric a task computes but that is never defined in every cell is printed as n/a, not
+    dropped.
+- **Rejected.**
+  - Averaging each cell over its own defined prompts: cells would then be compared on
+    different problems.
+  - Pooling all samples of a cell before computing a metric: that mixes between-prompt
+    variety into within-prompt diversity, which is what we measure.
+
+### D-047 Embedders: GTE-ModernBERT for text, UniXcoder for code; float32; cached per shard. ADOPTED
+- **Text:** `Alibaba-NLP/gte-modernbert-base` at `e7f32e3c00f91d699e8c43b53106206bcc72bb22`.
+  - Apache-2.0, 149M parameters, ModernBERT (Warner et al., arXiv 2412.13663), mGTE training
+    (Zhang et al., EMNLP 2024 Industry, arXiv 2407.19669).
+  - CLS pooling, as its `1_Pooling` config and card say. No remote code.
+  - Its 8,192-token window holds a whole 4,096-token response, so nothing is cut.
+  - The card's example scores were reproduced on CPU before adopting it.
+- **Code:** `microsoft/unixcoder-base` at `5604afdc964f6c53782a6813140ade5216b99006`.
+  - Apache-2.0, RoBERTa architecture (Guo et al., ACL 2022, arXiv 2203.03850).
+  - Uses the reference encoder-only recipe from microsoft/CodeBERT `UniXcoder/unixcoder.py`:
+    input `<s> <encoder-only> </s> code </s>` at most 1,023 tokens, then the mean of the last
+    hidden states, L2-normalized.
+  - It was trained for code-to-code similarity, and its 1,024 positions hold any correct
+    program we see.
+- **Precision and device.** Models load in float32 on any device. Half precision would move
+  distances near the clustering thresholds, the same reason we never quantize. Device is
+  `--device auto|cpu|cuda`. It is provenance, not part of the fingerprint, on the expectation
+  that CPU and GPU agree to float rounding. This is not yet checked on a GPU: compare a shard's
+  vectors on the first Colab run.
+- **Cache.** `<output_root>/embeddings/<repo>@<rev12>~<pooling>-<max_len>/<unit>/shard_NNNN.<view>.npz`
+  stores the sha256 of each text and its float32 vector. Only texts not yet stored are
+  embedded, and each write is atomic.
+  - On Colab the cache lives on Drive. A killed session loses at most one shard's batch.
+  - Re-running with a new clustering threshold re-clusters cached vectors without
+    re-embedding.
+  - Code's semantic and strategy views are the same normalized programs, so they share one
+    file.
+- **Hub check.** All four metric repos pass `scripts/verify_hub.py`, which now reads
+  `configs/metrics.yaml` (2026-12-18, outputs/hub/verify_hub.md).
+- **Rejected.**
+  - `nomic-ai/modernbert-embed-base`: needs task prefixes, so one more convention to get
+    right.
+  - `sentence-transformers/all-mpnet-base-v2`: 514 positions, which would cut long math
+    responses.
+  - `BAAI/bge-m3`: 568M parameters, slow on the CPU fallback.
+  - `nomic-ai/CodeRankEmbed` and `Salesforce/codet5p-110m-embedding`: both need
+    `trust_remote_code`.
+  - One embedder for both text and code: a text model does not see program structure, and
+    UniXcoder is not trained on prose.
+
+### D-048 Distinct outputs: NoveltyBench's released v1.0 partition (DeBERTa classifier), reproduced exactly. ADOPTED
+- **Source.** NoveltyBench (Zhang et al. 2025) released its partitioning in
+  github.com/novelty-bench/novelty-bench `src/partition.py` (MIT, commit 64a23be6b18e). We use
+  the classifier path:
+  - classifier `yimingzhang/deberta-v3-large-generation-similarity` at `4e11444c12ad…`;
+  - tokenizer of `microsoft/deberta-v3-large` at `64a8c8eab3e3…`;
+  - input `[CLS] a[:128] [SEP] b[:128] [SEP]`, with token types 0 through the first [SEP];
+  - score = softmax[1]; equivalent if the strings are identical or the score exceeds 0.102;
+  - a response joins the first class whose head (first member) it matches.
+- **Checked.**
+  - The tokenizer's ids equal raw sentencepiece's on prose, unicode, emoji and code. The
+    transformers 5.22 warning about an "incorrect regex pattern" does not apply to DeBERTa-v3.
+  - Our padded batches match their one-pair-at-a-time scores to 1e-7 (`tests/test_metrics_network.py`).
+- **Licence.** The classifier repo declares no license: UNVERIFIED. The repository code is
+  MIT. We only run inference.
+- **Rejected.**
+  - NoveltyBench v1.1, now their default. It partitions with paid API judges, its numbers are
+    not comparable with v1.0 (their README), and it would send model outputs to an external
+    service.
+  - Embedding-threshold clustering: the spec allows it only if no released method exists.
+- **Known weakness** (their README: classifier ARI 0.29-0.80, against 0.90-0.97 for the
+  judges; OBSERVATIONS 2026-12-18). The window is 128 tokens per side, and short texts can
+  land near the threshold. So distinct classes is reported beside the embedding metrics,
+  never alone.
+
+### D-049 Lexical and template metrics follow their reference implementations. ADOPTED
+- **Tokens.** Regex `\w+|[^\w\s]`, case kept. The same tokens are used for every lexical
+  metric, and n-grams never cross sample boundaries.
+- **distinct-n** (Li et al., NAACL 2016, arXiv 1510.03055): distinct n-grams divided by the
+  total number of tokens across the k samples. That is the paper's definition (Table 2
+  caption); the more common "divided by total n-grams" (Tevet & Berant 2021) is rejected so
+  that the cited definition is the one computed.
+- **Self-BLEU** (Zhu et al., Texygen, SIGIR 2018, arXiv 1802.01886): each sample's BLEU-4
+  (NLTK `sentence_bleu`, uniform weights, smoothing method1) against the other k-1 samples as
+  references, averaged. Texygen's code defaults to 3-grams; we use 4, the BLEU default, and
+  set it in config.
+- **Compression ratio** (Shaib et al. 2024a, arXiv 2403.00553, eq. 4): the size of the
+  samples joined by spaces, divided by the size of their gzip (level 9, no timestamp). Their
+  package gzips twice; we do not, a deviation noted in the docstring.
+- **POS templates** (Shaib et al. 2024a; Shaib, Elazar, Li & Wallace, EMNLP 2024,
+  arXiv 2407.00211). Penn Treebank tags come from spaCy `en_core_web_sm` 3.8.0, with only
+  tok2vec and tagger, all tokens kept, as in their package. Two metrics:
+  - the POS compression ratio;
+  - POS distinct-6: distinct tag 6-grams divided by tags, at n = 6 as in Shaib et al. 2024b.
+    Their count of corpus-level repeated templates is a corpus statistic, not a per-prompt
+    one, so we do not use it.
+- **Pins.** nltk 3.10.4, spacy 3.8.21, and the model wheel by URL with its sha256 in
+  requirements.txt.
+
+### D-050 Strategy diversity counts only correct solutions; normalized ASTs and clusters for code, clusters of answer-stripped reasoning for math. ADOPTED (thresholds PROVISIONAL until D-053's annotation)
+- **Correct** means verdict status `pass`. Prompts whose reference fails on the verifying
+  machine are left out, as in pass@k.
+  - Truncated passing samples are included by default (`strategy.include_truncated: true`).
+    Under D-045 a passing truncated sample holds a complete answer.
+  - Q-001's earlier proposal was to exclude them. That remains the author's call, and the
+    switch is in config (Q-001 update).
+- **Code, structural:** `homog.metrics.code_strategy`, normalizer `ast-2`. Following Type-2
+  clone detection (Roy, Cordy & Koschke 2009; Baxter et al., ICSM 1998), it:
+  - parses the extracted program;
+  - drops docstrings, bare constants, imports and type annotations;
+  - renames bound identifiers to `v0, v1, …` in order of first appearance (attributes,
+    keywords and unbound names such as builtins are kept);
+  - replaces literals with one per type (`True`, `False`, `None` kept);
+  - hashes `ast.dump`.
+  The count is distinct hashes.
+- **Code, embedding:** UniXcoder on the normalized source, average-linkage agglomerative
+  clustering on cosine distance at 0.08.
+- **Math:** GTE on the reasoning with `\boxed{}` and the final-answer sentence removed
+  (`strip-answer-1`), average linkage at 0.16. All correct answers to a problem agree, so the
+  answer would only pull samples together.
+- **Reported per prompt** for c correct solutions:
+  - `distinct`: the count;
+  - `distinct_ratio`: distinct / c, as the spec asks;
+  - `pair_diff`: the share of correct pairs in different groups, which is unbiased
+    Gini-Simpson. Unlike the ratio, it is comparable across different c.
+- **0 or 1 correct.** With c = 0 there is nothing to count. With c = 1 the count is trivially
+  1, which would make a checkpoint that rarely solves a problem look diverse (ratio 1). Both
+  get None, are left out of the aggregates, and keep their c, so coverage is visible.
+- **Calibration** (`scripts/calibrate_strategy_thresholds.py` on the hand-written sets in
+  `homog.metrics.calibration`):
+  - Code, 86 pairs from 4 problems, 14 same-strategy:
+    - the AST hash merges 4/14 same pairs and keeps 72/72 different pairs apart, so it is
+      precise and strict;
+    - raw-source embeddings carry no strategy signal (best accuracy 0.84, which is labelling
+      every pair different);
+    - normalized-source embeddings at 0.08 give accuracy 0.93, kappa 0.73, 10/14 merged and
+      70/72 apart;
+    - 0.08 is within 0.01 of the best accuracy (0.94 at 0.03-0.05) and coarser than the hash,
+      which the spec's "second, coarser view" asks for.
+  - Math, 42 pairs, 10 same-method: weak. At 0.16, accuracy 0.79 and kappa 0.29, merging 3/10
+    same-method pairs (best accuracy 0.81 at 0.14-0.18; labelling every pair different scores
+    0.76).
+- **Rejected.**
+  - Exact-string or token-set identity: renaming defeats it.
+  - Clustering raw-source embeddings: no signal, as above.
+  - Counting strategies over all samples: incorrect samples are not strategies for the problem.
+  - Fixing c by subsampling: it would discard most correct samples of strong checkpoints.
+
+### D-051 Length control: log length as a covariate (ANCOVA with prompt and cell effects). ADOPTED
+- RL changes output length, and most diversity metrics move with length. Shaib et al. 2024a
+  call length an important confounder.
+- **Model.** Per group and metric, on the paired prompt set: y_pc = a_p + b_c + g·x_pc + e,
+  with x = log of the mean character length of the texts the metric saw. For strategy metrics
+  that is the correct solutions' view; otherwise every sample's view.
+  - g is the within-prompt, within-cell slope.
+  - The length-controlled value of cell c is its raw mean minus g·(x̄_c - x̄), its expected
+    value at the group's mean log length.
+  - The bootstrap refits g on every resample. The report prints g with its CI, so a reader
+    sees how much length moves each metric.
+- **Guard.** The slope has (P-1)(C-1)-1 residual degrees of freedom. Below
+  `aggregate.min_length_df` (10) the length-controlled value is n/a; a fit with 0 residual df
+  matched the smoke data exactly and gave nonsense. With one cell it equals the raw value.
+- **Rejected.**
+  - Length-matched subsampling: with k = 16 per prompt, matching discards most samples. When
+    RLVR shifts the whole length distribution there is little common support, so the matched
+    sets would describe atypical outputs of every checkpoint.
+  - Dividing by length: it assumes the metric is proportional to length, which distinct-n
+    and Vendi are not.
+
+### D-052 The metrics stage: `python -m homog.metrics`, resumable like verification. ADOPTED
+- **Layout.** It reads `<root>/<run>/` and, for code and math, `<root>/verdicts/<run>/`. It
+  writes `<root>/metrics/<run>/<model>/<task>/<decoder>/shard_NNNN.jsonl`: one record per
+  prompt with every metric, the sample indices used, lengths, counts and cluster labels,
+  plus a manifest.
+  - `metrics` and `embeddings` join `verdicts` and `reruns` as reserved run names.
+- **Resume, as D-043.**
+  - Each shard records the sha256 of its generation shard and of its verdict shard, and is
+    redone if either changes.
+  - Code and math shards whose verdicts are missing or stale wait and are counted.
+  - The fingerprint holds the task's metric settings, the embedder, classifier and tagger
+    versions, the normalizer versions, the grading policy, and the generation and verdict
+    fingerprints.
+  - Different settings are refused unless `--recompute` deletes that unit's metric shards
+    (embeddings stay cached).
+- **CLI and report.** Filters are `--model/--task/--decoding/--limit`, plus `--dry-run`. Usage
+  is logged to `usage.jsonl` (event `metrics`). The run ends with the report, which
+  `scripts/summarize_metrics.py --metrics-dir … [--out-csv]` reprints.
+- **Rejected.** Computing metrics inside verification: it would make verification need
+  torch and the models, and every metric change would redo verification.
+
+### D-053 Validation kit: 150 stratified pairs of correct solutions, two annotators, kappa. ADOPTED (the study itself awaits the author, Q-013)
+- **Sampling** (`scripts/make_annotation_set.py`, `homog.analysis.annotation`).
+  - Candidates are pairs of distinct correct solutions to one problem from one cell. Exact
+    duplicates are left out; renamed copies stay in, since telling them apart is the test.
+  - Strata are (lineage, stage). Strata take turns one pair at a time, so each gets an equal
+    share and leftover share moves to the others. Within a stratum, problems take turns.
+  - Seeded. Native formats by default; `--include-format-control` adds the format-control
+    cells.
+- **Files.** `annotator_<i>.csv` has pair_id, problem, sol_a, sol_b, same_strategy, notes, in
+  shuffled order with A/B randomized and no stage shown. `key.csv` holds the hidden
+  provenance. `GUIDELINES.md` defines "same strategy". `--domain math` builds the math set,
+  needed given D-050's weak math calibration.
+- **Scoring** (`scripts/score_annotations.py`).
+  - Cohen's kappa for each pair of annotators (Cohen 1960, Educ. Psych. Meas. 20(1):37-46,
+    doi:10.1177/001316446002000104).
+  - The majority label: agreement with two annotators, strict majority with three or more.
+    Disagreements are left out and counted.
+  - For the AST hash and for the embedding at the configured threshold: accuracy, kappa and
+    the confusion counts against the majority.
+  - A threshold sweep, reported as in-sample sensitivity only, and a per-stage breakdown.
+  - The calibration script uses the same scoring code.
+- **Rejected.**
+  - One annotator: no agreement measure.
+  - Pairs across checkpoints: the metrics count within a cell.
+  - Showing stage labels: annotators could anchor on "RL outputs look alike".
+
 ## C. Open questions that need the author (2026-11-28)
 
 - **Q-001 Truncation at 4096 tokens.** Olmo 3 Instruct ships `max_new_tokens` 32768 and the
@@ -894,6 +1139,10 @@ CPU runtime; hand-written correct, incorrect and unparseable tests for each task
   (D-044) does not yet apply the proposal; it needs the author's decision.
   **RESOLVED 2026-12-01 by the author: D-045.** Still open: whether truncated samples enter
   RQ2's strategy clustering (the proposal above excluded them).
+  Update 2026-12-18 (D-050): the strategy metrics include passing truncated samples by
+  default, since under D-045 they hold a complete answer. `strategy.include_truncated: false`
+  in configs/metrics.yaml applies the original proposal. PROPOSED: keep the default and report
+  the share of truncated correct samples per cell.
 - **Q-002 Prompt format for base models.** `Olmo-3-1025-7B` and `Llama-3.1-8B` have no chat
   template (verified: Ai2 removed `chat_template.jinja` from the Olmo base on 2025-12-03).
   The base -> SFT transition therefore changes both weights and prompt format. Options: a fixed
@@ -1003,6 +1252,17 @@ CPU runtime; hand-written correct, incorrect and unparseable tests for each task
     exceed 2,400 tokens, take (a) with `max_new_tokens: 2400`; otherwise (b).
   - Update 2026-12-01: under D-045, truncation is reported per format (each format is its
     own cell), and cells above 5% get a rerun at 4096 new tokens whatever the main budget.
+
+- **Q-013 The strategy annotation study (added 2026-12-18, D-053).** The clustering
+  thresholds (code 0.08, math 0.16) are calibrated only on hand-written sets, and the math one
+  is weak (kappa 0.29, D-050). The kit is ready; it needs:
+  - two annotators who know Python and competition math (the author and one other?);
+  - an estimated 2-3 hours each for 150 code pairs, and as long again for a math set;
+  - samples first: the pairs come from the real Olmo 3 and Tulu 3 runs, so this follows the
+    first full code and math generations.
+  - Proposal: run the code set (150 pairs) and a math set (100 pairs). Keep each threshold if
+    its kappa with the majority is at least 0.6. Otherwise report only the AST hash for code
+    and drop or rework the math strategy metric.
 
 ---
 

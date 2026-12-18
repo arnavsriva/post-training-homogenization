@@ -82,6 +82,17 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   reruns of only the truncated prompts at 4096 new tokens to `<output_root>/reruns/<run>/`;
   `summarize_verdicts.py --rerun-dir` reports pass@k both ways. The reruns' max_model_len above
   4096 awaits the author's OK.
+- Diversity metrics (D-046 to D-053): `python -m homog.metrics --config X.yaml [--model]
+  [--task] [--decoding] [--limit N] [--device auto] [--recompute] [--dry-run]`. It reads
+  generations and verdicts (verify first) and writes one record per prompt to
+  `<output_root>/metrics/<run>/`. Embeddings are cached in `<output_root>/embeddings/`.
+  It then prints raw and length-controlled values (ANCOVA on log length, D-051) with paired
+  bootstrap CIs; `scripts/summarize_metrics.py` reprints them.
+  - Metrics: semantic (Vendi, cosine), lexical/template, NoveltyBench v1.0 classes, and
+    strategy among correct solutions (AST hash and clusters for code, clusters for math).
+  - Settings and pinned embedders: `configs/metrics.yaml`.
+  - Strategy thresholds are PROVISIONAL until the annotation study:
+    `scripts/make_annotation_set.py` and `scripts/score_annotations.py` (Q-013).
 - Prompts: one `Prompt(id, task, text, metadata)` type; dataset order and ids (D-040).
 - Proposed run order under the budget: Q-009 in DECISIONS.md.
 
@@ -119,7 +130,8 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   per-stage prompt format only in `configs/models.yaml`; datasets in `configs/datasets.yaml`;
   named decoders in `configs/decoding.yaml` (every sampling parameter explicit, D-033); prompt
   templates in `configs/prompts.yaml` (D-032, D-036); compute-unit rates in
-  `configs/compute.yaml`; verifier settings in `configs/verify.yaml`. No hard-coded paths:
+  `configs/compute.yaml`; verifier settings in `configs/verify.yaml`; metric settings and
+  embedders in `configs/metrics.yaml`. No hard-coded paths:
   output root comes from config or the `HOMOG_OUTPUT_ROOT` environment variable (Drive on
   Colab).
 - Seeds fixed in config and logged in every record.
@@ -139,10 +151,12 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 
 ```
 configs/      models.yaml, datasets.yaml, decoding.yaml, prompts.yaml, compute.yaml,
-              verify.yaml, experiments/*.yaml
+              verify.yaml, metrics.yaml, experiments/*.yaml
 src/homog/    models/ generate/ tasks/ verify/ metrics/ analysis/
 scripts/      CLIs: verify_hub, generate (= python -m homog.generate), preview_inputs,
-              summarize_run, verify (= python -m homog.verify), summarize_verdicts, status
+              summarize_run, verify (= python -m homog.verify), summarize_verdicts, status,
+              metrics (= python -m homog.metrics), summarize_metrics, make_annotation_set,
+              score_annotations, calibrate_strategy_thresholds
 notebooks/    Colab runners
 tests/        offline pytest suite
 paper/        related_work.md, drafts

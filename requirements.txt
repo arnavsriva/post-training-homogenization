@@ -6,6 +6,14 @@
 tqdm==4.70.1
 torch==2.14.0
 transformers==5.22.2
+# Diversity metrics (D-046 to D-049): Self-BLEU (nltk), POS tags (spaCy and its small English
+# model, from the release wheel with its sha256), the DeBERTa-v3 tokenizer of the NoveltyBench
+# classifier (sentencepiece; protobuf converts it; vllm 0.34.0 accepts this protobuf).
+nltk==3.10.4
+spacy==3.8.21
+sentencepiece==0.2.3
+protobuf==7.37.0
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85
 
 # Dev tooling
 pytest==9.2.0
