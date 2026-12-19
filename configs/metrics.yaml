@@ -44,8 +44,8 @@ strategy:
   # recalibrate with scripts/score_annotations.py once the human labels exist (D-050).
   code_cluster_threshold: 0.08
   math_cluster_threshold: 0.16
-  # Correct samples that hit the token budget (D-045) are counted; the author has not decided
-  # this yet (Q-001's remainder), so it is a switch.
+  # Correct samples that hit the token budget (D-045) are counted: the author's decision of
+  # 2026-12-18, closing Q-001 (D-050). false is for a sensitivity check only.
   include_truncated: true
 
 # Which metric families run on which task (spec: lexical and distinct-output metrics are for the

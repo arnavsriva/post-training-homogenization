@@ -1014,10 +1014,12 @@ math solutions. Every metric is reported raw and length-controlled. The step als
 ### D-050 Strategy diversity counts only correct solutions; normalized ASTs and clusters for code, clusters of answer-stripped reasoning for math. ADOPTED (thresholds PROVISIONAL until D-053's annotation)
 - **Correct** means verdict status `pass`. Prompts whose reference fails on the verifying
   machine are left out, as in pass@k.
-  - Truncated passing samples are included by default (`strategy.include_truncated: true`).
-    Under D-045 a passing truncated sample holds a complete answer.
-  - Q-001's earlier proposal was to exclude them. That remains the author's call, and the
-    switch is in config (Q-001 update).
+  - Truncated passing samples are included (`strategy.include_truncated: true`). Under D-045
+    a passing truncated sample holds a complete answer. **The author decided this on
+    2026-12-18** ("keep them in"), closing Q-001.
+  - Rejected: excluding them, Q-001's original proposal. It would make c, and so which
+    prompts reach c >= 2, depend on the token budget rather than on the model's solutions.
+    The switch stays in config for a sensitivity check only.
 - **Code, structural:** `homog.metrics.code_strategy`, normalizer `ast-2`. Following Type-2
   clone detection (Roy, Cordy & Koschke 2009; Baxter et al., ICSM 1998), it:
   - parses the extracted program;
@@ -1139,10 +1141,10 @@ math solutions. Every metric is reported raw and length-controlled. The step als
   (D-044) does not yet apply the proposal; it needs the author's decision.
   **RESOLVED 2026-12-01 by the author: D-045.** Still open: whether truncated samples enter
   RQ2's strategy clustering (the proposal above excluded them).
-  Update 2026-12-18 (D-050): the strategy metrics include passing truncated samples by
-  default, since under D-045 they hold a complete answer. `strategy.include_truncated: false`
-  in configs/metrics.yaml applies the original proposal. PROPOSED: keep the default and report
-  the share of truncated correct samples per cell.
+  **RESOLVED 2026-12-18 by the author: keep them in (D-050).** The strategy metrics count
+  passing truncated samples like any other correct solution, since under D-045 they hold a
+  complete answer. `strategy.include_truncated: false` remains available for a sensitivity
+  check only.
 - **Q-002 Prompt format for base models.** `Olmo-3-1025-7B` and `Llama-3.1-8B` have no chat
   template (verified: Ai2 removed `chat_template.jinja` from the Olmo base on 2025-12-03).
   The base -> SFT transition therefore changes both weights and prompt format. Options: a fixed
