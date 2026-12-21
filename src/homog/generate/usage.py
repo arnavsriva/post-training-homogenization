@@ -33,6 +33,11 @@ class _Strict(BaseModel):
 class GpuRate(_Strict):
     pattern: str  # regex, matched case-insensitively against the GPU name
     units_per_hour: float
+    # Spec-sheet figures, used only to project a GPU the pilot did not run on (D-057).
+    name: str | None = None
+    bf16_dense_tflops: float | None = None
+    memory_bandwidth_gbs: float | None = None
+    spec_source: str | None = None
 
     @field_validator("pattern")
     @classmethod
@@ -49,9 +54,16 @@ class ComputeRates(_Strict):
         """Rate of the first pattern that matches; None for an unknown GPU or no GPU."""
         if not gpu_name:
             return None
+        rate = self.match(gpu_name)
+        return rate.units_per_hour if rate else None
+
+    def match(self, gpu_name: str | None) -> GpuRate | None:
+        """The first entry whose pattern matches the GPU name."""
+        if not gpu_name:
+            return None
         for rate in self.gpus:
             if re.search(rate.pattern, gpu_name, re.IGNORECASE):
-                return rate.units_per_hour
+                return rate
         return None
 
 

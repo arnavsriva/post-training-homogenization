@@ -50,6 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--recompute", action="store_true", help="redo units made with other settings")
     p.add_argument("--dry-run", action="store_true", help="count pending shards only")
     p.add_argument("--no-report", action="store_true", help="skip the report at the end")
+    p.add_argument(
+        "--require-complete",
+        action="store_true",
+        help="exit 3 if shards still wait for verdicts (the job queue, D-055)",
+    )
     p.add_argument("--output-root", default=None)
     p.add_argument("--config-dir", type=Path, default=None, help="default: the YAML's ../..")
     p.add_argument("--settings", type=Path, default=None, help="default: <config-dir>/metrics.yaml")
@@ -127,4 +132,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         records = load_metric_records(root / METRICS_DIR / config.name)
         if records:
             print_report(metrics_report(records, settings))
+    waiting = sum(r.n_waiting for r in results)
+    if args.require_complete and waiting:
+        print(f"error: {waiting} shards still wait for verdicts; run verification first")
+        return 3
     return 0

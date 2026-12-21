@@ -94,6 +94,14 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   - Strategy thresholds are PROVISIONAL until the annotation study:
     `scripts/make_annotation_set.py` and `scripts/score_annotations.py` (Q-013).
 - Prompts: one `Prompt(id, task, text, metadata)` type; dataset order and ids (D-040).
+- Colab (D-055): `notebooks/run_colab.ipynb` drives a job queue on Drive
+  (`<output_root>/queue/jobs_{todo,done,failed}.yaml`): one generate, verify and metrics job
+  per model, run by `python -m homog.jobs run --resource gpu|cpu`. Run all resumes after a
+  disconnect with no cell edits. T4s are refused (D-058). `notebooks/cpu_stage.ipynb` runs the
+  CPU jobs on a CPU runtime. A task can override `max_new_tokens` (D-056).
+- Pilot (D-057): `configs/experiments/pilot.yaml` (Instruct-SFT vs Instruct, 40 prompts per
+  task). `scripts/pilot_report.py` prints its results with CIs and projects the units of
+  `configs/experiments/main.yaml` (all core checkpoints, both decoders) on L4 and A100.
 - Proposed run order under the budget: Q-009 in DECISIONS.md.
 
 ## Compute constraints (hard)
@@ -152,12 +160,13 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 ```
 configs/      models.yaml, datasets.yaml, decoding.yaml, prompts.yaml, compute.yaml,
               verify.yaml, metrics.yaml, experiments/*.yaml
-src/homog/    models/ generate/ tasks/ verify/ metrics/ analysis/
+src/homog/    models/ generate/ tasks/ verify/ metrics/ analysis/ jobs/
 scripts/      CLIs: verify_hub, generate (= python -m homog.generate), preview_inputs,
               summarize_run, verify (= python -m homog.verify), summarize_verdicts, status,
               metrics (= python -m homog.metrics), summarize_metrics, make_annotation_set,
-              score_annotations, calibrate_strategy_thresholds
-notebooks/    Colab runners
+              score_annotations, calibrate_strategy_thresholds, jobs (= python -m homog.jobs),
+              pilot_report
+notebooks/    Colab runners: run_colab (driver), cpu_stage; older per-stage runners
 tests/        offline pytest suite
 paper/        related_work.md, drafts
 outputs/      local scratch (gitignored); real shards live on Drive

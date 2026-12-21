@@ -3,7 +3,13 @@
 # (e.g. "NVIDIA L4", "NVIDIA A100-SXM4-40GB"); the first match wins. An unknown GPU logs
 # est_units: null rather than a guess. Update the rates here if Colab changes them.
 source: "rates given by the author on 2026-12-01; not checked against Colab's pricing page (UNVERIFIED)"
+# name / bf16_dense_tflops / memory_bandwidth_gbs: spec-sheet figures, used only by
+# scripts/pilot_report.py to project a GPU the pilot did not run on (D-057). Dense bf16 tensor
+# throughput (the datasheets' larger figures assume sparsity) and memory bandwidth bracket the
+# speedup: generation is between compute-bound and bandwidth-bound. Checked 2026-12-18.
 gpus:
-  - {pattern: "\\bL4\\b", units_per_hour: 1.71}
-  - {pattern: "A100.*40\\s*GB", units_per_hour: 5.4}
+  - {pattern: "\\bL4\\b", units_per_hour: 1.71, name: L4, bf16_dense_tflops: 121,
+     memory_bandwidth_gbs: 300, spec_source: "nvidia.com/en-us/data-center/l4 (242 TFLOPS with sparsity)"}
+  - {pattern: "A100.*40\\s*GB", units_per_hour: 5.4, name: A100 40GB, bf16_dense_tflops: 312,
+     memory_bandwidth_gbs: 1555, spec_source: "NVIDIA A100 datasheet, SXM4 40GB (624 TFLOPS with sparsity)"}
   - {pattern: "A100.*80\\s*GB", units_per_hour: 7.5}

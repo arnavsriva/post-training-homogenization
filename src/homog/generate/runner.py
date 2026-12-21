@@ -180,6 +180,7 @@ def select_tasks(
             dir_name=ref.task if entry.is_default_split(split) else f"{ref.task}-{split}",
             prompts=tuple(_selected(pool, ref)),
             exemplars=exemplars,
+            max_new_tokens=ref.max_new_tokens,
         )
     return out
 
@@ -288,7 +289,8 @@ def encode_inputs(
     for p in td.prompts if prompts is None else prompts:
         mi = build_input(p, formats, fmt, spec.prefill_for(fmt), encoder.render_chat, exemplars)
         ids = tuple(encoder.encode(mi.text, mi.add_special_tokens))
-        out[p.id] = EncodedInput(mi, ids, max_tokens_for(len(ids), config))
+        budget = max_tokens_for(len(ids), config, td.max_new_tokens)
+        out[p.id] = EncodedInput(mi, ids, budget)
     return out
 
 

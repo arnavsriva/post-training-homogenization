@@ -3,6 +3,37 @@
 Results and surprises, dated. No study results exist yet; entries are from Hub metadata, the
 literature check and pipeline smoke runs. Anything not checked first-hand is marked UNVERIFIED.
 
+## 2026-12-18: Colab driver, job queue and pilot configs (D-055 to D-058; no study results yet)
+
+- **The queue works end to end with the real stage CLIs (CPU smoke).**
+  - Setup: a scratch copy of the smoke outputs, `seed` then `run --resource cpu`. Generate and
+    verify ran as subprocess jobs and were no-ops, since their shards were complete. They
+    were marked done with their logs on disk.
+  - Kill test: with the NoveltyBench metric shards deleted, the whole runner process group was
+    SIGKILLed 6 s into the metrics job. The job stayed in todo, and its lease was left behind
+    with a dead pid on the same host. `status` showed it as runnable at once.
+  - Resume: the next `run` took the job over, wrote the 4 missing units, released the lease and
+    marked it done. All 32 metric records were back.
+  - `--require-complete` exits 3 when a unit's verdicts are deleted.
+- **Pilot and main resolve against the pinned SHAs** (`--dry-run`). The pilot is 8 shards and
+  5,120 samples. Main is 48 shards per model, 432 in all, and 326,304 samples.
+  `scripts/preview_inputs.py` renders the pilot's chat inputs with max_tokens 1024, and 2048
+  for math. The longest inputs are 470 (HumanEval+), 211 (MBPP+), 317 (MATH-500) and 85
+  (NoveltyBench) tokens.
+- **The Tulu 3 cards give no inference settings** (Hub, at the pinned SHAs). The final card's
+  "Generation Temperature: 1.0" sits under "PPO settings for RLVR". Every
+  `generation_config.json` has T 0.6 / top_p 0.9. Deployed stays 0.6 / 0.95 for Tulu (D-025,
+  D-057).
+- **Specs alone cannot say whether an L4 or an A100 is cheaper per token.** NVIDIA's L4 page
+  and the A100 datasheet, checked 2026-12-18:
+  - L4: 121 dense bf16 TFLOPS (242 with sparsity), 300 GB/s.
+  - A100 40GB SXM4: 312 TFLOPS (624 with sparsity), 1,555 GB/s.
+  - The A100's speedup is bounded by 2.58x (compute) and 5.18x (bandwidth). Its unit rate is
+    3.16x the L4's (5.4 vs 1.71 units/h; the author's rates, UNVERIFIED against Colab). The
+    pilot measures only the GPU it runs on.
+- Pending: the pilot run on Colab and its report, which answers whether SFT vs RLVR shows on
+  40 prompts and gives the projected units against the 100-unit budget.
+
 ## 2026-12-18: diversity metrics (D-046 to D-053) on hand-written sets and the CPU smoke run (no study results yet)
 
 - **Raw-code embeddings do not separate strategies; normalized code does.** On the 86

@@ -1130,6 +1130,134 @@ math solutions. Every metric is reported raw and length-controlled. The step als
   - Pairs across checkpoints: the metrics count within a cell.
   - Showing stage labels: annotators could anchor on "RL outputs look alike".
 
+## B8. Decisions made while building the Colab driver, the job queue and the pilot (2026-12-18)
+
+D-054 (the numpy pin for the Colab vLLM install) is in the side session's worktree and not yet
+merged. `requirements-colab.txt` on `main` does not resolve until it is: the notebooks need it.
+
+### D-055 A job queue on Drive drives every Colab session. ADOPTED
+- **Shape.** Three YAML files in `<output_root>/queue/`: `jobs_todo.yaml` (in run order),
+  `jobs_done.yaml` (host, GPU, wall time, attempts) and `jobs_failed.yaml` (exit code, the last
+  error line, the last 40 log lines, the log's path). One job is one stage CLI call for one
+  model of one experiment: generate (one model load covers all its tasks and decoders), then
+  verify, then metrics, each waiting for the one before. `python -m homog.jobs seed` adds an
+  experiment's missing jobs (idempotent), `run --resource gpu|cpu` runs them, `status`, `retry`
+  and `unlock` manage them. `queue` is a reserved run name, like `verdicts` (D-052).
+- **Why it is safe without real locking.** Every stage is resumable and idempotent (D-039,
+  D-043, D-052), so a job only has to reach one clean exit. A job is done when its subprocess
+  exits 0; metrics jobs pass the new `--require-complete` (exit 3 while shards wait for
+  verdicts). A session that dies leaves its job in todo, and the next run resumes it from its
+  shards. Each file is written atomically, done/failed before todo, and loading resolves a
+  job found in two lists (done beats failed beats todo). Drive gives no locking across
+  machines, so the `.lock` file is exact only within one VM. A lost update can at worst send
+  a finished job back to todo (it reruns as a no-op) or drop one (the next `seed` re-adds it).
+- **Leases.** The runner writes `queue/leases/<job>.json` and refreshes its heartbeat every
+  60 s. Another machine treats the lease as live for 15 min after the last heartbeat; on the
+  same machine it is live while its pid runs. The runner skips leased jobs and runs the next
+  one. If nothing else is left, it waits up to 20 min. `unlock` frees a dead session's lease
+  at once.
+- **Failures.** A non-zero exit is retried once at the front of todo, then moves to failed. Its
+  dependents are reported as blocked, transitively. Two failures in a row stop the runner,
+  since the environment is then likely broken (each failed generate attempt costs a model
+  download and load). `retry` moves failed jobs back to the front.
+- **GPU vs CPU.** Generate jobs need a GPU (vLLM, or transformers on CUDA). Verify and metrics
+  run anywhere. `run_colab.ipynb` runs the GPU jobs, then the CPU jobs; `cpu_stage.ipynb` runs
+  only CPU jobs on a CPU runtime, and both can be open at once.
+- **Notebooks.** They only set up the runtime and call `homog` commands. Two cells hold inline
+  code because the repo is not cloned yet when they run. The GPU check runs first, so a T4
+  fails before the pip install; the runner applies the full policy (D-058) again. The clone
+  passes `GITHUB_TOKEN` as a one-off `http.extraheader`, so the token is never in the URL,
+  `.git/config` or the output (printed output is redacted too).
+  `HF_TOKEN` goes into the jobs' environment only. Everything that matters is on Drive:
+  shards, verdicts, metrics, the queue, logs, usage.jsonl and the report. `/content` holds
+  only the clone, the pip environment and the HF cache, all rebuilt on the next run. `SEED`
+  in the parameter cell is the one edit, made once when the main run is approved.
+- **Rejected.**
+  - Status fields in a single YAML file: every heartbeat and transition would rewrite the one
+    file both sessions read.
+  - SQLite on Drive: its locking is unsafe on network and FUSE file systems.
+  - A per-run notebook with cells to edit: the brief asks for none.
+  - Auto-retrying failed jobs forever: a deterministic failure (for example out of memory)
+    would burn a model load each time.
+
+### D-056 A task can override the experiment's `max_new_tokens`. ADOPTED
+- The pilot spec asks for 1024 new tokens, 2048 for math. `TaskRef.max_new_tokens` overrides
+  the experiment's value for that task; `max_model_len` still caps it.
+- The unit fingerprint records the effective budget. Without an override it equals the old
+  value, so existing runs (smoke, throughput) resume unchanged. Truncation reruns (D-045)
+  build fresh task entries, so their budget still applies.
+- Rejected: two pilot experiments, math and the rest, which would mean two run names and two
+  loads per model.
+
+### D-057 Pilot and main configs, the pilot report and the units projection. ADOPTED (main awaits the pilot, Q-009)
+- **Placement.** `configs/experiments/pilot.yaml` and `configs/experiments/main.yaml`, not the
+  spec's `configs/pilot.yaml` and `configs/main.yaml`. CLAUDE.md keeps one YAML per experiment
+  in `configs/experiments/`, and the stage CLIs find the registries at the YAML's `../..`.
+- **Pilot.** `olmo3_7b_instruct/sft` and `/rlvr`; a seeded 40-prompt subset per task (after
+  the few-shot exemplars are removed); k = 16; native decoding; 1024 new tokens, 2048 for
+  math. That is 8 shards and 5,120 samples, and it replaces Q-009's throughput run.
+- **Main.**
+  - Core checkpoints are the stages of the required lineages: the Olmo 3 Instruct chain
+    (base, Think-SFT, SFT, DPO, final) and the Tulu 3 chain (base, SFT, DPO, final).
+  - All tasks in full (161 + 375 + 497 + 100 prompts), k = 16, native and deployed: 432
+    shards, 326,304 samples. `max_new_tokens` is null (Q-001, D-045).
+  - Left out: RL-Zero Code/Math, a required lineage, but blocked by Q-011 (their chat
+    templates do not take our prompts). Also left out: the RQ3 `step_` checkpoints, the RQ5
+    grid, RQ2's k = 64 subset and the format control. These get their own configs once the
+    budget is known, so a cut never needs a config edit mid-run.
+- **Tulu's deployed decoding stays T 0.6 / top_p 0.95 (D-025).** The spec said to use the
+  model card's recommendation if one exists; none does. Checked on the Hub on 2026-12-18 at the
+  pinned SHAs:
+  - The SFT and DPO cards have no sampling settings.
+  - The final card's only temperature is "Generation Temperature: 1.0", listed under "PPO
+    settings for RLVR". It is a training setting.
+  - `generation_config.json` ships T 0.6 / top_p 0.9 for all three. Use it as a footnote, or
+    as a sensitivity run on the final model if the budget allows.
+- **Report** (`scripts/pilot_report.py` over `homog.analysis.pilot_report`). Per checkpoint x
+  task:
+  - pass@1 and pass@16 (D-044, D-045);
+  - Vendi and the strategy counts (AST and cluster for code, cluster for math, NoveltyBench
+    classes), raw and length-controlled (D-051);
+  - mean token entropy;
+  - mean length and the share of samples at the cap;
+  - tokens/s, generation hours and units.
+  Each checkpoint's difference from the first model comes with a paired percentile bootstrap
+  over prompts. The strategy and diversity differences reuse D-051's estimator, now exposing
+  its draws. A `*` marks a CI that excludes 0. Units sum the usage log's estimates and price
+  unpriced GPU events from compute.yaml. They undercount (no setup, idle or killed sessions).
+- **Projection** (`homog.analysis.projection`): hours = samples x tokens per sample /
+  tokens per second, plus one load per model. Units = hours x the GPU's rate.
+  - **Lengths** come from the same checkpoint in the pilot, else the range over the pilot's
+    checkpoints, capped at the target's budget. A sample cut at the pilot's cap is
+    open-ended: the low estimate keeps it at the cap, the high one runs it to the target's
+    budget.
+  - **Throughput** is measured per task and GPU. A GPU the pilot did not use is scaled by the
+    spec-sheet ratios of dense bf16 throughput and memory bandwidth, which bound the range.
+    The specs were checked on 2026-12-18 and live in `compute.yaml`: L4 121 TFLOPS / 300 GB/s;
+    A100 40GB SXM4 312 TFLOPS / 1,555 GB/s. The ratio is 2.58-5.18, around the 3.16 ratio of
+    their unit rates. So the specs alone cannot say which GPU is cheaper per token.
+  - **Load overhead** is the pilot's mean of process wall minus generation wall.
+  - **Verification and metrics** scale the pilot's time per sample and per prompt (rough).
+  - **Known biases, printed with it.** Throughput was measured at the pilot's caps, and the
+    long tail at 4096 lowers it. Deployed outputs are assumed as long as native ones. Base,
+    Think-SFT and Tulu are assumed as long as the pilot's Olmo checkpoints, and Tulu as fast.
+- **Rejected.**
+  - A point estimate, which hides the censoring at the pilot's cap.
+  - Running the pilot on both GPUs, which doubles its cost. The ratio range is reported
+    instead, and a measured rate replaces it as soon as a session runs on the other GPU.
+
+### D-058 7-8B jobs refuse a T4 (and any GPU without bf16 or room), with the reason. ADOPTED
+- **Rule** (`homog.jobs.gpu`). A 7-8B generation job needs compute capability >= 8.0 and at
+  least 20,000 MiB. vLLM runs bf16 only from 8.0, and the bf16 weights alone take about
+  15-16 GB. The T4 (7.5, 15,360 MiB) is named in the message. The L4 (23,034 MiB, 8.9) and the
+  A100 pass.
+- **Where it applies.** The notebook's first cell refuses a T4 or no GPU before setup. The
+  runner checks again before each 7-8B job and leaves the jobs in todo.
+- **Rejected.**
+  - fp16 on the T4: it changes the numerics of the distribution we measure.
+  - Quantization: forbidden by CLAUDE.md.
+  - CPU offload: far too slow, and still fp16 on a T4.
+
 ## C. Open questions that need the author (2026-11-28)
 
 - **Q-001 Truncation at 4096 tokens.** Olmo 3 Instruct ships `max_new_tokens` 32768 and the
@@ -1221,6 +1349,10 @@ math solutions. Every metric is reported raw and length-controlled. The step als
     6. RL-Zero Code/Math finals, then their step series if budget remains.
   - Why: every completed step is usable in the paper even if later steps never run, and the
     contributions come before the replication.
+  - Update 2026-12-18 (D-057): step "measure first" is now the pilot
+    (`configs/experiments/pilot.yaml`, Instruct-SFT vs Instruct, 40 prompts per task). Step 1
+    plus step 4 are `configs/experiments/main.yaml`. `scripts/pilot_report.py` projects its
+    units; what to cut, if anything, is decided once the pilot report is in.
 - **Q-010 Tulu 3 and the BOS token (added 2026-11-30).** Tulu 3's chat template has no
   `bos_token`, so its chat inputs start without `<|begin_of_text|>`. Our tokenization matches
   transformers' own `apply_chat_template(tokenize=True)` exactly, but whether Tulu was *trained*

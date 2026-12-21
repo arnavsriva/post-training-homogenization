@@ -1,0 +1,42 @@
+# Main run (D-057): every core checkpoint, all tasks in full, k = 16, both decoders.
+# Core = the stages of the required lineages in configs/models.yaml. Order follows Q-009: the
+# Olmo 3 Instruct chain first (RQ1, the ends of RQ3, the RQ5 anchors), then the Tulu 3 chain
+# (RQ1 replication). Prompts: HumanEval+ 161, MBPP+ 375, MATH-500 497, NoveltyBench curated 100
+# (few-shot exemplars removed, D-036): 9 models x 2 decoders x 1,133 prompts x 16 = 326,304
+# samples.
+# Not here, on purpose:
+# - RL-Zero Code/Math (the required lineage olmo3_7b_rlzero) are blocked by Q-011: their chat
+#   templates do not take our prompts. Their base is the Olmo base below.
+# - The RQ3 step_ checkpoints, the RQ5 temperature x min-p grid, RQ2's k = 64 subset and the
+#   format control (base_format_control) get their own configs once the budget is known.
+# max_new_tokens null: up to max_model_len (Q-001, D-045).
+# Decoders (configs/decoding.yaml): native = T 1.0 / top_p 1.0; deployed = T 0.6 / top_p 0.95
+# for every lineage, Tulu included (D-025). The Tulu 3 model cards give no inference settings:
+# the "Generation Temperature: 1.0" on the final card is its RLVR (PPO) training setting.
+# Tulu's generation_config.json ships top_p 0.9, a footnote or a sensitivity check (D-025).
+name: main
+backend: vllm
+seed: 20261130
+k: 16
+max_new_tokens: null
+max_model_len: 4096
+shard_size: 50
+entropy_topk: 20
+entropy_threshold: 1.0
+decoders: [native, deployed]
+models:
+  - {lineage: olmo3_7b_instruct, stage: base}
+  - {lineage: olmo3_7b_instruct, stage: sft_think_warmstart}
+  - {lineage: olmo3_7b_instruct, stage: sft}
+  - {lineage: olmo3_7b_instruct, stage: dpo}
+  - {lineage: olmo3_7b_instruct, stage: rlvr}
+  - {lineage: tulu3_8b, stage: base}
+  - {lineage: tulu3_8b, stage: sft}
+  - {lineage: tulu3_8b, stage: dpo}
+  - {lineage: tulu3_8b, stage: rlvr}
+tasks:
+  - {task: humanevalplus}
+  - {task: mbppplus}
+  - {task: math500}
+  - {task: noveltybench, split: curated}
+vllm: {gpu_memory_utilization: 0.90, enforce_eager: false}

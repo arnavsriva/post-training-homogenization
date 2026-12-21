@@ -109,6 +109,7 @@ class TaskData:
     dir_name: str  # output directory: the task, plus "-<split>" for a non-default split
     prompts: tuple[Prompt, ...]  # evaluation prompts in run order (exemplars excluded)
     exemplars: tuple[Exemplar, ...]  # for the base_fewshot format
+    max_new_tokens: int | None = None  # the task's override of the experiment's (D-056)
 
 
 @dataclass(frozen=True)
@@ -140,11 +141,21 @@ def prompt_seed(base_seed: int, task: str, prompt_id: str, decoder: DecoderConfi
     return int(hashlib.sha256(key.encode()).hexdigest()[:8], 16) % (2**31 - 1)
 
 
-def max_tokens_for(prompt_len: int, config: ExperimentConfig) -> int:
+def task_max_new_tokens(config: ExperimentConfig, data: TaskData) -> int | None:
+    """A task's output budget: its own override, else the experiment's (None: up to the
+    context length)."""
+    return data.max_new_tokens if data.max_new_tokens is not None else config.max_new_tokens
+
+
+def max_tokens_for(
+    prompt_len: int, config: ExperimentConfig, max_new_tokens: int | None = None
+) -> int:
+    """Output budget of one prompt; `max_new_tokens` (a task's override) beats the config's."""
     room = config.max_model_len - prompt_len
     if room <= 0:
         raise ValueError(f"prompt of {prompt_len} tokens leaves no room in max_model_len")
-    return min(room, config.max_new_tokens) if config.max_new_tokens else room
+    budget = max_new_tokens if max_new_tokens is not None else config.max_new_tokens
+    return min(room, budget) if budget else room
 
 
 def unit_fingerprint(
@@ -180,7 +191,7 @@ def unit_fingerprint(
         "n_prompts": len(ids),
         "decoder": unit.decoder.model_dump(mode="json"),
         "k": config.k,
-        "max_new_tokens": config.max_new_tokens,
+        "max_new_tokens": task_max_new_tokens(config, unit.data),
         "max_model_len": config.max_model_len,
         "seed": config.seed,
         "shard_size": config.shard_size,

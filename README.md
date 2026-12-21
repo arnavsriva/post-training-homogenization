@@ -22,8 +22,9 @@ configs/             models.yaml (lineages, pinned SHAs), datasets.yaml, decodin
 src/homog/           models/ generate/ tasks/ verify/ metrics/ analysis/
 scripts/             thin CLIs (verify_hub, generate, preview_inputs, summarize_run,
                      verify, summarize_verdicts, status, metrics, summarize_metrics,
-                     make_annotation_set, score_annotations, calibrate_strategy_thresholds)
-notebooks/           Colab runners
+                     make_annotation_set, score_annotations, calibrate_strategy_thresholds,
+                     jobs, pilot_report)
+notebooks/           Colab runners: run_colab (GPU driver), cpu_stage (CPU runtime)
 tests/               offline pytest suite
 paper/               related_work.md, drafts
 ```
@@ -48,6 +49,25 @@ Install `requirements-colab.txt` (core pins plus `vllm==0.34.0`) and point `HOMO
 at a Google Drive folder. vLLM's compatibility with Colab's current CUDA/Python is not yet
 verified (D-022). Verification needs only `requirements-verify.txt` (no torch, no vLLM), so it
 runs on a CPU runtime (`notebooks/colab_verify.ipynb`).
+
+### The job queue (D-055)
+
+`notebooks/run_colab.ipynb` is the driver: **Run all** in every session, new or after a
+disconnect, with no cell edits. It refuses a T4, mounts Drive, clones or pulls the repo
+(`GITHUB_TOKEN` from Colab secrets for a private repo, never printed), installs the pins, reads
+`HF_TOKEN`, queues the experiments in `SEED`, runs the GPU jobs, then verification and
+metrics, then prints the pilot report. `notebooks/cpu_stage.ipynb` runs only the CPU jobs, on a
+CPU runtime. The queue is `OUTPUT_ROOT/queue/jobs_todo.yaml`, `jobs_done.yaml` and
+`jobs_failed.yaml` (with the error and the log tail); logs are in `queue/logs/`.
+
+```bash
+python -m homog.jobs seed --experiment configs/experiments/pilot.yaml
+python -m homog.jobs status
+python -m homog.jobs run --resource gpu     # generation, one model per job
+python -m homog.jobs run --resource cpu     # verification, then metrics
+python -m homog.jobs retry                  # failed jobs back to the front of todo
+python scripts/pilot_report.py --config configs/experiments/pilot.yaml   # + main.yaml projection
+```
 
 ## Generate samples
 

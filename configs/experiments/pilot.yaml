@@ -1,0 +1,26 @@
+# Pilot (D-057, the author's spec of 2026-12-18). It runs the two ends of the primary lineage's
+# RLVR transition, Instruct-SFT and the final Instruct, on a seeded 40-prompt subset per task,
+# native decoding only. Two purposes: check that the SFT vs RLVR difference shows on 40
+# prompts, with CIs; and measure throughput, lengths and compute units to project the main run
+# (scripts/pilot_report.py). This replaces Q-009's throughput run.
+# Budgets: 1024 new tokens, 2048 for math (per-task max_new_tokens, D-056). Code and NoveltyBench
+# answers mostly fit; samples cut at the cap stay in pass@k and fail without an answer (D-045).
+name: pilot
+backend: vllm
+seed: 20261130
+k: 16
+max_new_tokens: 1024
+max_model_len: 4096
+shard_size: 50
+entropy_topk: 20
+entropy_threshold: 1.0
+decoders: [native]
+models:
+  - {lineage: olmo3_7b_instruct, stage: sft}
+  - {lineage: olmo3_7b_instruct, stage: rlvr}
+tasks:
+  - {task: humanevalplus, n_prompts: 40}
+  - {task: mbppplus, n_prompts: 40}
+  - {task: math500, n_prompts: 40, max_new_tokens: 2048}
+  - {task: noveltybench, split: curated, n_prompts: 40}
+vllm: {gpu_memory_utilization: 0.90, enforce_eager: false}

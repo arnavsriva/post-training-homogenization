@@ -61,6 +61,9 @@ class Estimate:
     slope: float
     slope_ci: tuple[float, float]
     length_df: int  # residual degrees of freedom of the length-control fit
+    # bootstrap draws (n_bootstrap x cells), for CIs of differences between cells (pilot report)
+    raw_draws: np.ndarray | None = None
+    adjusted_draws: np.ndarray | None = None  # None when length control is n/a
 
 
 def _fit(w: np.ndarray, y: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, ...]:
@@ -102,19 +105,24 @@ def estimate(y: np.ndarray, length: np.ndarray, settings: AggregateSettings) -> 
         draws_adj.append(a)
         draws_slope.append(s)
     q = [alpha, 1.0 - alpha]
-    raw_ci = np.quantile(np.concatenate(draws_raw), q, axis=0)
+    all_raw = np.concatenate(draws_raw)
+    raw_ci = np.quantile(all_raw, q, axis=0)
     if not controlled:
         nan = np.full(cells, np.nan)
-        return Estimate(raw[0], raw_ci, nan, np.stack([nan, nan]), np.nan, (np.nan, np.nan), df)
+        return Estimate(raw[0], raw_ci, nan, np.stack([nan, nan]), np.nan, (np.nan, np.nan), df,
+                        raw_draws=all_raw)  # fmt: skip
     s_lo, s_hi = np.quantile(np.concatenate(draws_slope), q)
+    all_adj = np.concatenate(draws_adj)
     return Estimate(
         raw=raw[0],
         raw_ci=raw_ci,
         adjusted=adjusted[0],
-        adjusted_ci=np.quantile(np.concatenate(draws_adj), q, axis=0),
+        adjusted_ci=np.quantile(all_adj, q, axis=0),
         slope=float(slope[0]) if cells > 1 else np.nan,
         slope_ci=(float(s_lo), float(s_hi)) if cells > 1 else (np.nan, np.nan),
         length_df=df,
+        raw_draws=all_raw,
+        adjusted_draws=all_adj,
     )
 
 

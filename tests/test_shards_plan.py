@@ -237,3 +237,28 @@ def test_fingerprint_tracks_everything_that_changes_samples_but_not_limit() -> N
     )
     assert base["prompt_format"] == "base_fewshot" and base["fewshot_prefix_sha256"]
     assert base["assistant_prefill"] == ""
+
+
+def test_a_task_budget_overrides_the_experiments() -> None:
+    """Per-task max_new_tokens (D-056): the pilot gives math 2048 and the rest 1024. Without an
+    override the fingerprint is what it was, so existing runs resume unchanged."""
+    from dataclasses import replace
+
+    from homog.generate.config import TaskRef
+    from homog.generate.plan import task_max_new_tokens
+
+    assert TaskRef(task="math500", max_new_tokens=2048).max_new_tokens == 2048
+    with pytest.raises(ValidationError):
+        TaskRef(task="math500", max_new_tokens=0)
+    config = _config(max_new_tokens=1024)
+    plain, math = _data(3), replace(_data(3), max_new_tokens=2048)
+    assert task_max_new_tokens(config, plain) == 1024 and task_max_new_tokens(config, math) == 2048
+    assert max_tokens_for(96, config, math.max_new_tokens) == 2048
+    assert max_tokens_for(3000, config, 2048) == 1096  # the context length still caps it
+    assert task_max_new_tokens(_config(), plain) is None
+    formats = PROMPTS.get("math500")
+    spec = resolve_model(ModelRef(lineage="cpu_smoke", stage="smoke"), MODELS)
+    fp = unit_fingerprint(config, spec, SHA, WorkUnit(plain, "chat", NATIVE), formats)
+    fp_math = unit_fingerprint(config, spec, SHA, WorkUnit(math, "chat", NATIVE), formats)
+    assert fp["max_new_tokens"] == config.max_new_tokens == 1024
+    assert fp_math["max_new_tokens"] == 2048 and fp != fp_math

@@ -16,7 +16,10 @@ RESERVED_RUN_NAME = "verdicts"  # <output_root>/verdicts/ holds verification out
 RERUNS_DIR = "reruns"  # <output_root>/reruns/ holds queued rerun configs (D-045)
 METRICS_DIR = "metrics"  # <output_root>/metrics/ holds diversity metrics (D-052)
 EMBEDDINGS_DIR = "embeddings"  # <output_root>/embeddings/ caches embeddings (D-047)
-RESERVED_RUN_NAMES = frozenset({RESERVED_RUN_NAME, RERUNS_DIR, METRICS_DIR, EMBEDDINGS_DIR})
+QUEUE_DIR = "queue"  # <output_root>/queue/ holds the job queue (D-055)
+RESERVED_RUN_NAMES = frozenset(
+    {RESERVED_RUN_NAME, RERUNS_DIR, METRICS_DIR, EMBEDDINGS_DIR, QUEUE_DIR}
+)
 OUTPUT_ROOT_ENV = "HOMOG_OUTPUT_ROOT"
 
 
@@ -171,6 +174,8 @@ class TaskRef(_Strict):
     subset_seed: int = 0
     # Exactly these prompts, run in dataset order (the truncation reruns of D-045).
     prompt_ids: tuple[str, ...] | None = None
+    # This task's output budget, overriding the experiment's `max_new_tokens` (D-056).
+    max_new_tokens: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _one_selection(self) -> TaskRef:
