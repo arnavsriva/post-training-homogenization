@@ -1396,8 +1396,8 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - An L4 to save units. For Olmo it is likely more expensive per token (Q-007).
   - Fewer prompts everywhere (say 200 per task). It weakens RQ2 most, where power matters.
 - **Open (needs the author or a measurement).**
-  - The RQ5 grid's decoders: D-061 (PROPOSED). They are priced here as 3 extra decoders on the
-    subset, and high temperatures without min-p may run long.
+  - The RQ5 grid's decoders: settled by D-061 (adopted 2026-12-20). They are priced here as 3
+    extra decoders on the subset, and high temperatures without min-p may run long.
   - The Colab CPU runtime's unit rate. It is not in `compute.yaml`.
   - The units Colab actually deducted for the pilot, to check the 5.4 units/h rate.
 
@@ -1454,7 +1454,9 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - Enforcing the CPU-stage rule in the runner (refusing CPU jobs when a GPU is present): it
     would also block the small runs where the GPU session is the quicker place.
 
-### D-061 RQ5 grid: min-p 0.1 at T 1.0, 1.5 and 2.0. PROPOSED (needs the author before `rq5` is seeded)
+### D-061 RQ5 grid: min-p 0.1 at T 1.0, 1.5 and 2.0. ADOPTED (the author, 2026-12-20)
+- **Adopted** by the author on 2026-12-20 ("Approve D-061"). `rq5` is still seeded only
+  after the core stage's re-projection (D-059).
 - **Decoders** (`configs/decoding.yaml`): `t10_minp01`, `t15_minp01`, `t20_minp01`. Each has
   top_p 1.0, no top-k and min_p 0.1.
   - With core's native (T 1.0, no truncation) and deployed (T 0.6, top_p 0.95), each of

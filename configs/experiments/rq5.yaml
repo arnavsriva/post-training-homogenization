@@ -1,12 +1,13 @@
 # Stage 3 of D-059 (adopted 2026-12-20): RQ5, how much diversity decoding recovers at each
-# stage and at what quality cost. The grid is PROPOSED (D-061): min-p 0.1 at T 1.0, 1.5 and 2.0
+# stage and at what quality cost. The grid (D-061, adopted 2026-12-20): min-p 0.1 at T 1.0, 1.5, 2.0
 # (configs/decoding.yaml). With the core stage's native (T 1.0, no truncation) and deployed
 # (T 0.6, top_p 0.95) on the same prompts, each stage then has five decoders.
 # The final model runs first (the stage whose collapse RQ5 asks about), then Instruct-SFT (the
 # reference before DPO and RLVR), then DPO. Same seeded 100-prompt subset as rq3.yaml (D-060).
 # 3 models x 3 decoders x 400 prompts x 16 = 57,600 samples; 11-17 A100 units (D-059), more if
 # the hot decoders write longer (D-061).
-# Seed it only after the core stage's re-projection and the author's word on the grid.
+# Seed it only after the core stage's re-projection (D-059). If the final model's t20_minp01
+# cells run long, drop that decoder before the next model (D-061).
 name: rq5
 backend: vllm
 seed: 20261130

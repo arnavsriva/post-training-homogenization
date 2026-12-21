@@ -107,7 +107,7 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   this order:
   1. `core` (Olmo Instruct-SFT, DPO, final; all prompts; native + deployed);
   2. `rq3` (4 RL steps, native, 100 prompts per task);
-  3. `rq5` (the min-p grid, D-061 PROPOSED);
+  3. `rq5` (min-p 0.1 at T 1.0, 1.5 and 2.0, D-061);
   4. `replication` (Tulu chain deployed, Olmo base, Think-SFT; MATH-500 at 200).
   Seed each later stage only after the core stage's re-projection. D-059 also gives the cut
   order. A model entry can run a subset of the experiment's decoders (`decoders:`, D-060).

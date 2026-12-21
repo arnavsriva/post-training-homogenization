@@ -5,7 +5,7 @@
 decoders:
   native: {temperature: 1.0, top_p: 1.0, top_k: 0, min_p: 0.0}
   deployed: {temperature: 0.6, top_p: 0.95, top_k: 0, min_p: 0.0}
-  # RQ5 grid (D-061, PROPOSED; configs/experiments/rq5.yaml): min-p 0.1 at three temperatures,
+  # RQ5 grid (D-061, adopted 2026-12-20; configs/experiments/rq5.yaml): min-p 0.1 at three T,
   # with no top-p or top-k. Temperature is applied before min-p here, so at T 2.0 min-p 0.1 keeps
   # every token whose T = 1 probability is at least 1% of the top token's (0.1 ** 2), and at
   # T 1.5 at least 3.2% (0.1 ** 1.5). With native and deployed, each RQ5 stage has five decoders.
