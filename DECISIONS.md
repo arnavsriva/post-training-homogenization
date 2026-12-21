@@ -149,7 +149,7 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
 - License: openai/prm800k is MIT and hendrycks/math (the upstream MATH dataset) is MIT (GitHub
   API, 2026-12-01). We still only evaluate on it.
 
-### D-022 Dependency pins follow vLLM's. ADOPTED
+### D-022 Dependency pins follow vLLM's. ADOPTED (numpy pin replaced by D-054, 2026-12-18)
 - Decision: `requirements.txt` pins torch 2.14.0 and transformers 5.22.2, the versions
   vllm 0.34.0 requires (`torch==2.14.0`, `transformers>=5.16.1,<5.23.0`, from PyPI metadata).
   `requirements-colab.txt` adds vllm==0.34.0. numpy is 2.4.6 because numpy 2.5.x requires
@@ -1127,6 +1127,72 @@ math solutions. Every metric is reported raw and length-controlled. The step als
   - One annotator: no agreement measure.
   - Pairs across checkpoints: the metrics count within a cell.
   - Showing stage labels: annotators could anchor on "RL outputs look alike".
+
+---
+
+## B7. Making the Colab environment resolve again (2026-12-18)
+
+### D-054 numpy is pinned to 2.3.5, the newest release vllm 0.34.0 accepts. ADOPTED (replaces D-022's numpy 2.4.6)
+- **Problem** (OBSERVATIONS 2026-12-18). `requirements-colab.txt` did not resolve.
+  `requirements-verify.txt` pinned `numpy==2.4.6`, but vllm 0.34.0 requires
+  `mistral-common[image]>=1.13.0`, and both mistral-common 1.13.0 and 1.13.1 require
+  `numpy>=1.25,<2.4` on Python <= 3.12. Colab runs Python 3.12 and this machine 3.11, so the
+  notebook's `pip install -r requirements-colab.txt` would have failed.
+- **Decision.** `numpy==2.3.5`, still pinned only in `requirements-verify.txt`.
+  - 2.3.5 is the last 2.3.x release (PyPI, uploaded 2025-11-16). `uv pip compile` picks it
+    when numpy is left free below 2.4.
+  - It has cp311 and cp312 wheels for manylinux_2_28 x86_64 and macOS arm64, and requires
+    Python >= 3.11.
+- **The other pins accept it** (numpy ranges declared on PyPI):
+
+  | Package | Declared numpy range |
+  |---|---|
+  | pandas 3.1.1 | >= 2.0.2 (Python < 3.14) |
+  | thinc 10.0.0 | >= 1.21.0, < 3 |
+  | blis 1.3.4 | >= 1.21.2, < 3 |
+  | spacy 3.8.21 | >= 1.19.0 |
+  | transformers 5.22.2 | >= 1.17 |
+  | numba 0.65.0 (from vllm) | >= 1.22, < 2.5 |
+  | torch 2.14.0, pyarrow 26.0.1, math-verify 0.9.0 | none declared |
+
+- **Checked (2026-12-18).**
+  - `uv pip compile requirements-colab.txt` succeeds for Python 3.11 and 3.12 on
+    `x86_64-manylinux_2_28`. Wheels only (`--only-binary :all:`) it also succeeds on
+    `x86_64-manylinux_2_35`, with the same versions.
+  - Wheels only on `manylinux_2_28`, it fails, for a reason unrelated to numpy. llguidance
+    1.7.x, a vllm dependency, ships its x86_64 wheel as `manylinux_2_31`. So Colab needs
+    glibc >= 2.31. That is expected but UNVERIFIED until the first Colab run, which D-022
+    already requires.
+  - `uv pip compile requirements.txt` succeeds on this Mac for Python 3.11 and 3.12. With
+    `--python-platform aarch64-apple-darwin` it needs `MACOSX_DEPLOYMENT_TARGET=14.0`, because
+    uv's default target is macOS 13 and torch 2.14.0 ships only `macosx_14_0_arm64` wheels.
+  - The local `.venv` (Python 3.11.15) now has numpy 2.3.5, and `uv pip check` is clean.
+    pandas, pyarrow, torch, spaCy with `en_core_web_sm`, and math-verify import and run with
+    RuntimeWarnings raised as errors (no ABI warning). The offline tests pass: 163 passed, and
+    1 skipped (the Linux-only `RLIMIT_AS` test). ruff is clean.
+- **No sampling path changes.**
+  - The HF backend samples with `torch.multinomial` under a seeded `torch.Generator`. vLLM
+    samples in torch.
+  - numpy only post-processes the returned log-probs (entropy, `.npz` storage) and draws the
+    bootstrap resamples.
+  - A fingerprint of those outputs is bit-identical under 2.4.6 and 2.3.5. It covers seeded
+    `Generator.multinomial` draws as in `passk` and `diversity_summary`, `topk_token_stats`
+    entropies and their float16 storage, and `bootstrap_pass_at_k`.
+  - So the smoke outputs computed under 2.4.6 stay valid. No study results exist yet.
+- **Rejected.**
+  - A range instead of a pin (`numpy<2.4`, or no numpy line, leaving it to vllm). It breaks
+    the exact-pin rule, and the local and Colab environments could drift apart (D-022).
+  - Pinning mistral-common below 1.13.0 to keep numpy 2.4.6. vllm 0.34.0 itself requires
+    mistral-common >= 1.13.0, so it does not resolve.
+  - Allowing pre-releases (uv's hint names mistral-common 2.0.0rc1). That would put a release
+    candidate in a pinned research environment.
+  - Separate numpy pins for local and Colab, by environment marker or a second pin in
+    `requirements-colab.txt`. That gives two pins in two files, and the CPU fallback and GPU
+    path would run different numpy (D-022).
+  - Forcing 2.4.6 with a uv `--override` or `pip install --no-deps`. It installs a
+    combination mistral-common declares unsupported, and the notebook uses plain pip.
+  - Upgrading vllm. Its pin fixes torch, transformers and the vLLM API checked in D-034, so
+    that is a larger change than this fix.
 
 ## C. Open questions that need the author (2026-11-28)
 

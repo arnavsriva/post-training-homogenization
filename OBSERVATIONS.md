@@ -42,12 +42,19 @@ literature check and pipeline smoke runs. Anything not checked first-hand is mar
   - Example values (not results, given the model and the 2 prompts): NoveltyBench native
     distinct-classes is 4 of 4 in both formats; Self-BLEU is 0.045 for base_fewshot against
     0.122 for chat.
-- **Pre-existing environment conflict, found while pinning the metric dependencies.** The
-  committed `requirements-colab.txt` does not resolve: `numpy==2.4.6` (requirements-verify.txt)
-  against vllm 0.34.0 -> mistral-common 1.13.x -> `numpy<2.4` (`uv pip compile`, Python 3.11
-  and 3.12, linux x86_64). `notebooks/colab_generate.ipynb`'s `pip install -r
-  requirements-colab.txt` would therefore fail. The new metric pins resolve with vllm once
-  numpy is relaxed to `<2.4` (numpy 2.3.5 selected). Not fixed in this step.
+- **Pre-existing environment conflict, found while pinning the metric dependencies (fixed
+  2026-12-18 by D-054).** The committed `requirements-colab.txt` did not resolve:
+  `numpy==2.4.6` (requirements-verify.txt) against vllm 0.34.0 -> mistral-common 1.13.x ->
+  `numpy<2.4` (`uv pip compile`, Python 3.11 and 3.12, linux x86_64).
+  `notebooks/colab_generate.ipynb`'s `pip install -r requirements-colab.txt` would therefore
+  have failed. The new metric pins resolve with vllm once numpy is relaxed to `<2.4` (numpy
+  2.3.5 selected).
+  - **Fix.** numpy is now pinned to 2.3.5. The Colab file compiles for 3.11 and 3.12, and
+    `requirements.txt` compiles on macOS. The local tests pass on 2.3.5.
+  - **Unchanged outputs.** Bootstrap draws, pass@k CIs and entropy arrays are bit-identical
+    under 2.4.6 and 2.3.5. Sampling never goes through numpy.
+  - **Still to check on Colab.** The wheels-only compile needs glibc >= 2.31 (llguidance's
+    wheel). Whether Colab's image meets this is UNVERIFIED until the first Colab run.
 
 ## 2026-12-01: truncation policy (D-045) on the CPU smoke run (no study results yet)
 
