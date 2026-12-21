@@ -4,7 +4,9 @@
 huggingface_hub==2.5.0
 pyyaml==6.0.4
 pydantic==2.14.4
-numpy==2.4.6
+# numpy: the newest release vllm 0.34.0 accepts (D-054). vllm needs mistral-common>=1.13.0,
+# which caps numpy below 2.4 on Python <= 3.12 (Colab runs 3.12, this machine 3.11).
+numpy==2.3.5
 pandas==3.1.1
 pyarrow==26.0.1  # reads the parquet files of the pinned datasets
 # Math answer checking (D-042). math-verify 0.9.0 requires latex2sympy2_extended==1.11.0; the

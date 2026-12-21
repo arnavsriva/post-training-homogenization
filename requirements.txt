@@ -1,7 +1,8 @@
 # Core pinned dependencies, shared by the local CPU machine and Colab.
 # torch and transformers are pinned to the versions vllm==0.34.0 requires
 # (torch==2.14.0, transformers>=5.16.1,<5.23.0) so both environments match.
-# numpy 2.5.x needs Python >=3.12, so numpy stays on 2.4.x for Python 3.11.
+# numpy is pinned in requirements-verify.txt to 2.3.5, the newest release vllm 0.34.0 accepts:
+# its mistral-common>=1.13.0 requires numpy<2.4 on Python <= 3.12 (D-054).
 -r requirements-verify.txt
 tqdm==4.70.1
 torch==2.14.0
