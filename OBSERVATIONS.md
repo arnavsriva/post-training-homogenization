@@ -4,6 +4,70 @@ Results and surprises, dated. The first study results are the pilot's (2026-12-2
 entries are from Hub metadata, the literature check and pipeline smoke runs. Anything not
 checked first-hand is marked UNVERIFIED.
 
+## 2026-12-21: The Modal share's generations (D-075; first checks, no verdicts yet)
+
+- **Jobs**: 16 done and 6 moved to Colab; every finished call exited 0, and none was lost
+  or failed.
+  - **Spend**: $73.27 metered, tests included; the bill showed $75.33 at 12:31 UTC, with
+    the 12:00 hour still open. The gap is container start-up and the CPU calls (plan,
+    check, inventory).
+  - **Other apps**: the workspace's other app billed $44.92 the same day, outside this
+    project's cap.
+  - **Moved to Colab (6)**:
+    - the decoding sweep x4: its allowance rose to $43.36 once Olmo was measured, against
+      $31.46 left;
+    - trajectory step_050 and step_300: each stopped at its $2.37 allowance, with one
+      NoveltyBench shard (50 prompts) left.
+  - **Preempted**: step_250 at 08:42 UTC; Modal's restart resumed from its shards.
+- **Costs** (metered) and durations:
+
+  | Job | Cost | Duration |
+  |---|---|---|
+  | Tulu native (base, SFT, DPO, final) | $1.50, $1.65, $2.93, $2.29 | 19-37 min |
+  | RL-Zero Code (Olmo 3 / 3.1) | $6.26 / $6.10 | 77-79 min |
+  | RL-Zero Math (Olmo 3 / 3.1) | $14.81 / $14.90 | 3 h 8 min |
+  | Trajectory (finished) | $2.06-2.21 | 26-28 min |
+  | Tulu deployed (base, SFT, DPO, final) | $1.54, $1.75, $2.08, $2.36 | 19-30 min |
+
+- **The admission stalled** at 11:17 UTC. The last pass rejected the sweep and left Tulu
+  deployed waiting, with nothing left to run the admission again. Fixed (D-075) and resumed
+  at 11:50 UTC; Tulu deployed finished at 12:21 UTC.
+- **Completeness**: every finished unit has all its shards and exactly prompts x 16 samples,
+  with no duplicate (prompt, sample) keys. Every record says `modal`, an H100 80GB HBM3 and
+  the pinned SHA.
+- **Truncation**:
+  - Native: below 0.5% in every Tulu and Llama base cell.
+  - Deployed (T 0.6, top_p 0.95): higher on MATH-500, where the model falls into loops more
+    often.
+    - Llama base: 6.9%, against 0.4% native.
+    - Tulu SFT: 2.5%, against 0.2%.
+    - Tulu DPO and final: 0.4-0.6%.
+    - Code and NoveltyBench: 0.0-0.8%.
+  - Trajectory: 1-3% on code and 9-10% on MATH-500 (at 4096, so D-045 queues no rerun).
+  - RL-Zero: 60-81% on code at 2048, 40% on MATH-500 at 4096.
+- **RL-Zero outputs**:
+  - **Olmo 3 RL-Zero Code**: its template opens `<think>`, which it almost never closes:
+    49 of 8,576 samples. Under D-064 it scores pass@1 0.006 / 0.000 on the first 10 HumanEval+
+    / MBPP+ prompts, yet 39% / 48% of its samples hold a complete code block (Q-014).
+  - **Olmo 3.1 RL-Zero Code**: 0.69 / 0.48 on the same prompts. Its template's odd fence
+    (```` ```\npython ````) was never copied (0 samples), so the grading risk noted at preview
+    did not occur.
+  - **RL-Zero Math (Olmo 3 / 3.1)**: 0.61 / 0.64 on its first 10 prompts.
+    - It often opens with a fragment that continues its template's last sentence (" tag, in
+      $(...) format:").
+    - Its truncated samples are often `$ $ $` loops.
+  - These are 10-prompt spot checks (CIs ±0.2-0.3). The full verification runs on the CPU
+    runtime.
+- **The trajectory checkpoints' MATH-500 lengths**: mean 1,144-1,338 tokens, about twice
+  Tulu's (609-783).
+- **Copies**:
+  - **The laptop copy matches the Volume**: `check_copies.py --modal`, hashed. core: 38
+    units, 532 files, 1.55 GiB; rl_trajectory: 24 units, 176 files, 367 MiB.
+  - **Snapshots**: `backups/core_2026-12-21.zip` (908 MiB) and
+    `backups/rl_trajectory_2026-12-21.zip` (203 MiB), both verified.
+  - **Drive**: still to come, from the Colab CPU session's `--modal-to-drive`.
+  - **Laptop disk**: 16 GiB free (99% used).
+
 ## 2026-12-21: Full scope on two platforms; the Modal test job (D-072 to D-076)
 
 - **Inputs at the equal budgets** (`scripts/preview_inputs.py`, every checkpoint and format of
@@ -109,6 +173,97 @@ checked first-hand is marked UNVERIFIED.
     "unauthenticated requests" warning in the log, and the Tulu base job would fail on
     Modal. `::launch` now refuses to start until the check passes. The secret
     `huggingface-secret` needs a valid token with Llama 3.1 access (the author's action).
+  - **Second test, after the author replaced the secret's token** (07:29-07:31 UTC, into
+    `/modal_test_2/`; `/modal_test/` is kept as it was).
+    - **Auth**: `modal token info` gives the workspace `arnavsriva9`.
+    - **Token**: `::check` still finds the secret's `HF_TOKEN` rejected, HTTP 401 from
+      `whoami-v2`. The token is well formed: one variable (`HF_TOKEN`), `hf_` prefix, no
+      whitespace or quotes, plausible length. So the token itself is refused: revoked or
+      expired, or the edit did not save. The launch stays blocked.
+    - **The job**: done on an NVIDIA H100 80GB HBM3, 1 attempt. Metered: 133.8 GPU-s, 535
+      core-s, 4282 GiB-s, memory peak 13.42 GiB (the new fallback reading); **$0.176**.
+    - **Billed**: $0.143 at 07:31 UTC, before the 07:00 hour closed.
+    - **Speed**: 67,903 output tokens in 21.7 s, **3,128 tokens/s**, the same as the first test.
+    - **Load**: 88.4 s from the model cache, against 195.8 s for the first run, which
+      included the download into `homog-models`. The 16 GB download therefore took about
+      107 s (~150 MB/s).
+    - **Copies**: synced to a fresh Drive stand-in, pulled to `results/modal_test_2/core/`;
+      check_copies finds all 3 copies match (4 units, 16 files).
+    - **The cap counts only this project.** The same workspace runs another app,
+      `mismatch-rl`, which billed $5.42 today by 07:31 UTC and was still running (1 task).
+      The project's meter and the $100 cap count only `homog` jobs. A workspace-level limit
+      would also count `mismatch-rl`.
+  - **Third test, with a fresh token** (08:02-08:04 UTC, into `/modal_test_3/`).
+    - **Token**: `::check` gives `hf_token_valid: true` (whoami HTTP 200) and `llama_ok: true`:
+      the secret's token reads `meta-llama/Llama-3.1-8B@d04e592bb4f6`. The job log has no
+      unauthenticated-request warning. The launch guard passes.
+    - **The job**: done on an NVIDIA H100 80GB HBM3, 1 attempt. Metered: 101.5 GPU-s, 406
+      core-s, 3249 GiB-s, peak 13.41 GiB; **$0.1335**.
+    - **Billed**: $0.106 at 08:04 UTC, before the 08:00 hour closed. Test 2's closed hour:
+      $0.186 against $0.176 metered. This project's total today: $0.669.
+    - **Speed**: 64,383 output tokens in 14.4 s, **4,457 tokens/s**. By task: HumanEval+
+      3,639, MBPP+ 3,480, MATH-500 5,090 and NoveltyBench 3,749. The first two tests gave
+      ~3,110 on the same job; the difference between containers is UNVERIFIED (a different
+      host, or warm caches).
+    - **Load**: 66.1 s from the model cache (test 2: 88.4 s; test 1: 195.8 s with the
+      download).
+    - **Copies**: all 3 match (4 units, 16 files) after `--modal-to-drive` into a Drive
+      stand-in and a pull to `results/modal_test_3/core/`.
+  - **Same seeds, different samples.** Tests 2 and 3 have the same inputs (input sha256) and
+    per-sample seeds, but identical texts number only 61/80 (HumanEval+), 62/80 (MBPP+),
+    18/80 (MATH-500) and 37/80 (NoveltyBench). vLLM's seeded sampling is not bit-exact
+    across runs: batch-dependent numerics change the logits slightly, and long outputs
+    diverge most. Consequences:
+    - Finished shards are never regenerated, so a resumed job never mixes two runs within a
+      shard.
+    - Copies (`reuse:`) are copies, not regenerations.
+    - The paper can claim reproducible distributions, not bit-identical samples.
+    - A Modal-vs-Colab platform effect can only be tested statistically.
+  - **The Modal share launched** at 08:08 UTC, on the author's OK (`modal deploy
+    modal_app.py`, then `modal run modal_app.py::launch`).
+    - **Guard**: the Llama check passed first.
+    - **Admitted** (14 jobs): Tulu native x4, RL-Zero x4 (Olmo 3 and 3.1, Code and Math) and
+      the RL trajectory x6, with $5.10 left uncommitted.
+    - **Waiting** (8 jobs): the 4 decoding-sweep jobs, for released budget; the 4 Tulu
+      deployed jobs, for the first wave (`if_under_cap`).
+    - **At 08:11 UTC**: 8 running and 6 queued, none failed or handed over; $1.91 metered,
+      $89.98 committed.
+    - **GPU limit**: the 6 queued jobs were admitted but waited for a GPU, apparently a limit
+      on concurrent GPUs for the workspace (UNVERIFIED; `mismatch-rl` was running too).
+    - **First shards by 08:12 UTC**: 16. Among them is the gated base
+      `meta-llama/Llama-3.1-8B@d04e592bb4f6`, downloaded with the new token. Its first
+      HumanEval+ shard has 800 samples, all stopped, mean 52 tokens (base_fewshot). Tulu
+      SFT's first MBPP+ shard has 800 samples, all stopped, mean 86 tokens (chat). None were
+      truncated.
+  - **The share at 08:50 UTC.**
+    - **Tulu core native done**: all 4 stages, exit 0 with complete manifests, $8.37
+      metered in all:
+
+      | Stage | Cost | Speed (tokens/s) | Wall time |
+      |---|---|---|---|
+      | base | $1.50 | 3,359 | 19 min |
+      | SFT | $1.65 | 5,073 | 21 min |
+      | DPO | $2.93 | 3,774 | 37 min |
+      | final | $2.29 | 5,141 | 29 min |
+
+      These are full 50-prompt shards, faster than the tests' 80-sequence batches.
+    - **The "1 failed" in the Modal dashboard was a preemption**, not a job failure. Modal
+      preempted `rl_trajectory` step_250's container at 08:42 UTC ("Container terminated
+      due to preemption. Your Function will be restarted with the same input"). Its ledger
+      call stopped beating at 08:41:56 after $1.11.
+      - The restart resumes from the finished shards and loses at most the shard in
+        progress. At 08:50 it was still waiting for a GPU slot, as was step_200: 8
+        containers ran at once.
+      - The ledger judges a job by its newest call, so the restart's record supersedes the
+        stale one. If the restart waited past an hour, the next admission would hand the
+        job to Colab while Modal still held it, and the sync would report conflicting
+        shards rather than overwrite either.
+    - **The decoding sweep's projection rose** to $2.03-24.94 per job (0.43-5.27 H100 h),
+      priced with the running Olmo jobs' measurements (Olmo 3's full-head attention lowers
+      its throughput). The high end has every T 1.2 and min-p T 1.5 sample at its cap. Each
+      sweep job needs a $37.41 allowance against $16.26 free, so the sweep is admitted one
+      job at a time as budget is released. What still does not fit goes to Colab.
+    - **Spend**: $26.05 metered, $54.70 committed.
   - `modal volume put` without `--force` refused to replace an existing file ("already
     exists"), and the file kept its first content. The never-overwrite rule (D-076) rests on
     this.

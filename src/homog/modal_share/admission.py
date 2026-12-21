@@ -102,55 +102,58 @@ def decide(
     ledger: LedgerSummary,
     settings: ModalSettings,
 ) -> list[Decision]:
-    """Admission decisions in plan order (see the module docstring)."""
+    """Admission decisions in plan order (see the module docstring).
+
+    The first wave is decided before the `if_under_cap` groups, so a first-wave job rejected in
+    this pass counts as finished: the waiting groups are admitted in the same pass. (Deciding
+    them together left them waiting with no job left to run the admission again: 2026-12-21.)
+    """
     available = ledger.available_usd(settings)
     states = {j.id: (ledger.jobs[j.id].state(ledger.now) if j.id in ledger.jobs
                      else "unadmitted") for j, _ in candidates}  # fmt: skip
     active = any(s in ACTIVE for s in states.values())
-    wave_open = any(states[j.id] in (*ACTIVE, "unadmitted") for j, waits in candidates
-                    if not waits)  # fmt: skip
     first_choice = settings.gpu[0]
-    out: list[Decision] = []
     blocked: str | None = None
-    for job, waits in candidates:
+
+    def one(job: Job, waits: bool, wave_open: bool) -> Decision:
+        nonlocal available, active, blocked
         state = states[job.id]
         if state != "unadmitted":
-            out.append(Decision(job.id, "skip", state))
-            continue
+            return Decision(job.id, "skip", state)
         p = projections.get(job.id)
         if p is None:
-            out.append(Decision(job.id, "reject", "no projection"))
-            continue
+            return Decision(job.id, "reject", "no projection")
         usd = p.usd[first_choice]
         if p.samples_left == 0:
-            out.append(Decision(job.id, "skip", "nothing left to generate", usd))
-            continue
+            return Decision(job.id, "skip", "nothing left to generate", usd)
         if waits and wave_open:
-            out.append(Decision(job.id, "wait", "waits until the earlier Modal jobs finish", usd))
-            continue
+            return Decision(job.id, "wait", "waits until the earlier Modal jobs finish", usd)
         if math.isnan(usd[1]):
-            out.append(Decision(job.id, "reject", "no throughput known to project it", usd))
-            continue
+            return Decision(job.id, "reject", "no throughput known to project it", usd)
         allowance = settings.allowance_factor * usd[1]
         if blocked is not None:
-            out.append(Decision(job.id, "wait", f"queued behind {blocked}", usd, allowance))
-            continue
+            return Decision(job.id, "wait", f"queued behind {blocked}", usd, allowance)
         if allowance <= available:
             available -= allowance
             active = True
-            out.append(Decision(job.id, "admit", f"${available:.2f} left after it", usd,
-                                allowance))  # fmt: skip
-        elif active:
+            return Decision(job.id, "admit", f"${available:.2f} left after it", usd, allowance)
+        if active:
             blocked = job.id
-            out.append(Decision(job.id, "wait", f"needs ${allowance:.2f}, ${available:.2f} free "
-                                "until running jobs finish", usd, allowance))  # fmt: skip
-        else:
-            out.append(Decision(
-                job.id, "reject",
-                f"spend cap: its allowance ${allowance:.2f} exceeds the ${available:.2f} left "
-                f"under the ${settings.spend_cap_usd:g} cap", usd, allowance,
-            ))  # fmt: skip
-    return out
+            return Decision(job.id, "wait", f"needs ${allowance:.2f}, ${available:.2f} free "
+                            "until running jobs finish", usd, allowance)  # fmt: skip
+        return Decision(
+            job.id, "reject",
+            f"spend cap: its allowance ${allowance:.2f} exceeds the ${available:.2f} left "
+            f"under the ${settings.spend_cap_usd:g} cap", usd, allowance,
+        )  # fmt: skip
+
+    decided = {job.id: one(job, False, False) for job, waits in candidates if not waits}
+    wave_open = any(states[j.id] in ACTIVE or decided[j.id].action in ("admit", "wait")
+                    for j, waits in candidates if not waits)  # fmt: skip
+    for job, waits in candidates:
+        if waits:
+            decided[job.id] = one(job, True, wave_open)
+    return [decided[job.id] for job, _ in candidates]
 
 
 @dataclass

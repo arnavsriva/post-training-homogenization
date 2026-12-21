@@ -2094,8 +2094,25 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   already running. The test job (Tulu SFT, 5 prompts per task) is verified and checked on
   CPU before the launch to catch a prompt-format bug first.
 - **The test job** (`modal run modal_app.py::test`, configs/modal.yaml `test`) runs under its
-  own id (`modal_test/...`) and output root (`modal_test/` on the Volume). Its `--limit`
-  shards never mix with the real layout, and its cost counts against the cap.
+  own id (`<root>/...`) and output root on the Volume. Its `--limit` shards never mix with the
+  real layout, and its cost counts against the cap.
+  - A rerun gets a new root, because the Volume is never overwritten: `modal_test` and
+    `modal_test_2` ran while the secret's token was rejected; `modal_test_3` ran with the
+    replaced token (2026-12-21).
+  - The admission projects with the current root's throughput.
+- **Fixed 2026-12-21: the waiting groups are decided after the first wave.** `decide()`
+  judged whether the first wave was over before it decided that wave. So the last pass
+  rejected the sweep (allowance $43.36 against $31.46 free) yet left Tulu deployed waiting,
+  and no job was left to run the admission again. The share stalled from 11:17 to 11:50 UTC.
+  - Now a first-wave job rejected in a pass counts as finished in that same pass. This is
+    the rule the module docstring and `simulate()` already described; regression test in
+    `tests/test_modal_share.py`.
+  - `::launch` resumed the share on the author's launch OK: Tulu deployed is in that plan.
+- **Observed 2026-12-21: allowances for checkpoints with no measured throughput.** The
+  trajectory jobs were admitted at $2.37, priced from Tulu's test throughput. Olmo 3 Instruct
+  is slower, so step_050 and step_300 stopped at their allowance with one NoveltyBench shard
+  left each, and those shards went to Colab. The other trajectory jobs cost $2.06-2.21.
+  - No change: the stop worked as designed and cost only two small Colab jobs.
 - **Rejected.**
   - **A long-running coordinator function**: Modal caps a function at 24 hours, short of the
     36-hour window.
@@ -2113,9 +2130,10 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
 - **The three copies.**
   1. **Modal Volume `homog-outputs`**: the complete set. It holds Modal's shards, and
      Colab's are pushed up to it (`--drive-to-modal`), all in the Drive layout. The Modal
-     ledger is under `modal/`, and the test job's outputs under `modal_test/`. No script
-     ever deletes or overwrites a file there; only the author deletes it, by hand. The model
-     cache `homog-models` is separate and may be cleared after the runs.
+     ledger is under `modal/`, and the test jobs' outputs under `modal_test/`,
+     `modal_test_2/` and `modal_test_3/`. No script ever deletes or overwrites a file there; only the author
+     deletes it, by hand. The model cache `homog-models` is separate and may be cleared after
+     the runs.
   2. **Google Drive**: the working copy for Colab and the analysis:
      `/content/drive/MyDrive/acl2027/generations` on Colab. A second user uses their
      shortcut to the shared folder (`DRIVE_ROOT` in the notebooks).
@@ -2337,6 +2355,33 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - Proposal: run the code set (150 pairs) and a math set (100 pairs). Keep each threshold if
     its kappa with the majority is at least 0.6. Otherwise report only the AST hash for code
     and drop or rework the math strategy metric.
+- **Q-014 Olmo 3 RL-Zero Code never closes the reasoning block its template opens (added
+  2026-12-21, D-064).**
+  - **The template**: Olmo-3-7B-RL-Zero-Code@a961af69d75f renders the generic Olmo 3 chat
+    template (the "function-calling assistant" system prompt), ending in
+    `<|im_start|>assistant\n<think>`.
+  - **The siblings use a plain wrapper**: Olmo-3-7B-RL-Zero-Math and Olmo-3.1-7B-RL-Zero-Code
+    use "Solve the following ... step by step", with no reasoning block.
+  - **What the model does**: it reasons, then writes a polished answer with a code block, but
+    writes `</think>` in only 49 of 8,576 samples. `</think>` is a normal, non-special token
+    (id 100269) that decoding keeps, so this is the model's behaviour.
+  - **Under D-064's rule there is no answer.** In the first 10 prompts of each task, pass@1 is
+    0.006 (HumanEval+) and 0.000 (MBPP+). Olmo 3.1 RL-Zero Code scores 0.69 and 0.48 on the same
+    prompts, and both RL-Zero Math models score 0.61-0.64.
+  - **The answers are there**: 801 of the 804 HumanEval+ samples that stopped on their own,
+    and 2,426 of the 2,430 for MBPP+, contain a complete code block. In all, 39% (HumanEval+)
+    and 48% (MBPP+) have one; most of the rest hit the 2048-token cap.
+  - **Options**:
+    - (a) When the template opened a reasoning block the model never closed, grade the whole
+      text, as for the sibling cells whose templates open none. Answer-level diversity metrics
+      would read the same text (D-070). CPU only: verify and metrics `--recompute`.
+    - (b) Keep D-064 as it is. Report the checkpoint as not closing its own template's block,
+      and use Olmo 3.1 RL-Zero Code as RQ4's code control.
+    - (c) Regenerate with the siblings' plain wrapper, about $6 of GPU. Whether RL-Zero
+      training used that wrapper is UNVERIFIED.
+  - **Proposal**: (a), applied to this cell only and reported as a deviation from the
+    checkpoint's template. The D-045 reruns (4096 tokens) for the four RL-Zero Code cells,
+    60-81% truncated, wait for this decision; under (b) they cannot help this cell.
 
 ---
 

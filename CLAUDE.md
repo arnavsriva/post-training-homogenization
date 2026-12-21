@@ -137,7 +137,8 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   is admitted only if every allowance still fits under the cap; rejected or failing jobs go
   to Colab.
   - `modal run modal_app.py::plan` (spends nothing), `::check` (pins, token, Llama access),
-    `::test` (Tulu SFT, 5 prompts, into `modal_test/`), `modal deploy modal_app.py` then
+    `::test` (Tulu SFT, 5 prompts, into the `test.root` of `configs/modal.yaml`; a rerun needs a
+    new root), `modal deploy modal_app.py` then
     `::launch` (refused unless `check` passes).
   - The modal CLI lives in its own environment (`requirements-modal.txt`, `$HOMOG_MODAL_BIN`).
 - Results in three copies (D-076): the Modal Volume (the complete set; never overwritten or

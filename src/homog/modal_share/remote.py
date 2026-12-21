@@ -61,22 +61,42 @@ def environment(repo: Path | None = None) -> dict[str, Any]:
         from homog.jobs.preflight import check_llama
 
         env["llama_ok"], env["llama"] = check_llama(repo)
-        env["hf_token_valid"] = _token_valid()
+        env["hf_token_valid"], env["hf_token_shape"] = _token_check()
     return env
 
 
-def _token_valid() -> bool | None:
-    """Whether the Hub accepts HF_TOKEN at all (the account is not reported)."""
-    token = os.environ.get("HF_TOKEN")
-    if not token:
-        return None
-    from huggingface_hub import whoami
+TOKEN_VARS = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HUGGINGFACE_TOKEN",
+              "HF_HUB_TOKEN")  # fmt: skip
 
+
+def _token_check() -> tuple[bool | None, dict[str, Any]]:
+    """Whether the Hub accepts HF_TOKEN, and its shape for diagnosis: never the value, its
+    length or the account, only whether it looks like a Hub token."""
+    token = os.environ.get("HF_TOKEN")
+    shape: dict[str, Any] = {"vars_set": [v for v in TOKEN_VARS if os.environ.get(v)]}
+    if not token:
+        return None, shape
+    shape.update({
+        "starts_hf_": token.strip().strip("'\"").startswith("hf_"),
+        "surrounding_whitespace": token != token.strip(),
+        "quoted": token.strip()[:1] in "'\"" and token.strip()[-1:] in "'\"",
+        "plausible_length": 30 <= len(token.strip()) <= 60,
+    })  # fmt: skip
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request("https://huggingface.co/api/whoami-v2",
+                                 headers={"Authorization": f"Bearer {token}"})  # fmt: skip
     try:
-        whoami(token=token)
-    except Exception:
-        return False
-    return True
+        with urllib.request.urlopen(req, timeout=30) as r:  # the body (the account) is not read
+            shape["whoami_http"] = r.status
+            return r.status == 200, shape
+    except urllib.error.HTTPError as exc:
+        shape["whoami_http"] = exc.code
+        return False, shape
+    except (urllib.error.URLError, TimeoutError) as exc:
+        shape["whoami_http"] = f"no response ({type(exc).__name__})"
+        return None, shape
 
 
 def run_job(

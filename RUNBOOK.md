@@ -130,7 +130,7 @@ error and the end of the log.
 
 | Copy | Where | Who writes it |
 |---|---|---|
-| **Modal Volume** `homog-outputs` | Modal, workspace of the author; the same folder layout as Drive at the Volume's root; the Modal ledger in `modal/`; the test job in `modal_test/` | Modal jobs, and `sync_results.py --drive-to-modal` for Colab's shards. **Nothing ever deletes or overwrites a file there**; only the author deletes it, by hand. |
+| **Modal Volume** `homog-outputs` | Modal, workspace of the author; the same folder layout as Drive at the Volume's root; the Modal ledger in `modal/`; the test jobs in `modal_test/`, `modal_test_2/` and `modal_test_3/` | Modal jobs, and `sync_results.py --drive-to-modal` for Colab's shards. **Nothing ever deletes or overwrites a file there**; only the author deletes it, by hand. |
 | **Google Drive** | `/content/drive/MyDrive/acl2027/generations` on Colab (`DRIVE_ROOT/generations` for you); on the author's laptop, if Drive for desktop is installed: `~/Library/CloudStorage/GoogleDrive-<account>/My Drive/acl2027/generations` | Colab sessions, and `sync_results.py --modal-to-drive` for Modal's shards |
 | **The author's laptop** | `./results/<run>/` in the repo, and backups in `./backups/<run>_<date>.zip` with a `.sha256` file | `pull_results.py`, `snapshot.py` |
 

@@ -98,6 +98,33 @@ def test_if_under_cap_groups_wait_for_the_first_wave():
     assert [x.action for x in d] == ["skip", "admit"]
 
 
+def test_a_rejection_in_the_same_pass_opens_the_waiting_groups():
+    # 2026-12-21: the last first-wave job finished, the admission rejected the sweep (too large
+    # for what was left) and left Tulu deployed waiting, with no job left to run it again
+    a, sweep, b = _job(0, "tulu_core_native"), _job(1, "sweep"), _job(2, "tulu_deployed")
+    proj = {a.id: _proj(a, 5), sweep.id: _proj(sweep, 30), b.id: _proj(b, 5)}
+    done = {
+        a.id: JobLedger(
+            a.id,
+            admitted={"allowance_usd": 7.5},
+            calls=[{"status": "done", "cost_usd": 70.0, "started": "1"}],
+        )
+    }
+    cands = [(a, False), (sweep, False), (b, True)]
+    d = decide(cands, proj, LedgerSummary(done, None, NOW), SETTINGS)
+    # $27 free: the sweep's $45 allowance cannot fit with nothing running; Tulu deployed's can
+    assert [x.action for x in d] == ["skip", "reject", "admit"]
+    # a first-wave job still running keeps the sweep (blocked) and the waiting groups waiting
+    r = _job(3, "rl")
+    proj[r.id] = _proj(r, 5)
+    beat = NOW.isoformat()
+    calls = [{"status": "running", "cost_usd": 1.0, "started": "1", "heartbeat": beat}]
+    led = {**done, r.id: JobLedger(r.id, admitted={"allowance_usd": 10.0}, calls=calls)}
+    cands = [(a, False), (r, False), (sweep, False), (b, True)]
+    d = decide(cands, proj, LedgerSummary(led, None, NOW), SETTINGS)
+    assert [x.action for x in d] == ["skip", "skip", "wait", "wait"]
+
+
 def _write_call(root: Path, job_id: str, status: str, beat: datetime, cost: float) -> None:
     p = call_path(root, job_id, beat.strftime("%Y%m%dT%H%M%S"))
     p.parent.mkdir(parents=True, exist_ok=True)

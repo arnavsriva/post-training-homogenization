@@ -38,5 +38,8 @@ gpus:
 # loudly and the Colab queue may take over the Modal share's remaining jobs.
 fallback_after_h: 36
 # The test job run before the launch (`modal run modal_app.py::test`): its own output root on
-# the Volume, so its --limit shards never mix with the real layout. Its cost counts.
-test: {job: core/generate/tulu3_8b/sft@native, limit: 5, root: modal_test}
+# the Volume, so its --limit shards never mix with the real layout. Its cost counts. A rerun
+# needs a new root (the Volume is never overwritten); the admission projects with the current
+# root's throughput. Kept as they are: modal_test (2026-12-21 05:49 UTC) and modal_test_2
+# (07:29 UTC), both run while the secret's HF token was rejected; modal_test_3 with the new one.
+test: {job: core/generate/tulu3_8b/sft@native, limit: 5, root: modal_test_3}
