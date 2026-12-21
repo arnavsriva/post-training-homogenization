@@ -1,7 +1,93 @@
 # OBSERVATIONS.md
 
-Results and surprises, dated. No study results exist yet; entries are from Hub metadata, the
-literature check and pipeline smoke runs. Anything not checked first-hand is marked UNVERIFIED.
+Results and surprises, dated. The first study results are the pilot's (2026-12-20). Earlier
+entries are from Hub metadata, the literature check and pipeline smoke runs. Anything not
+checked first-hand is marked UNVERIFIED.
+
+## 2026-12-20: Pilot results, Instruct-SFT vs Instruct (40 prompts per task, native, A100 40GB)
+
+- **Source and scope.**
+  - The report is `scripts/pilot_report.py --config configs/experiments/pilot.yaml`, from the
+    author's Colab run (`<DRIVE_ROOT>/reports/pilot_report.txt`).
+  - 5,120 samples, 3,840 verdicts and 320 metric records, all on one NVIDIA A100-SXM4-40GB.
+  - Values are means over prompts, with 95% paired percentile bootstrap CIs over prompts. "lc"
+    means length-controlled (D-051).
+  - One seed, one decoder (native), and no correction for the ~30 comparisons.
+  - SFT -> final bundles two transitions, DPO and RLVR.
+- **The final model's outputs are less diverse on every task. The drop survives length control
+  everywhere except MATH-500.**
+
+  | Task | Vendi, SFT -> final | Difference [95% CI] | lc difference [95% CI] |
+  |---|---|---|---|
+  | HumanEval+ (40) | 1.80 -> 1.39 | -0.41 [-0.51, -0.31] | -0.41 [-0.50, -0.31] |
+  | MBPP+ (39) | 1.98 -> 1.57 | -0.41 [-0.55, -0.27] | -0.45 [-0.57, -0.33] |
+  | MATH-500 (40) | 1.71 -> 1.48 | -0.23 [-0.30, -0.16] | -0.05 [-0.15, 0.06] |
+  | NoveltyBench (40) | 2.84 -> 2.11 | -0.73 [-0.93, -0.53] | -0.72 [-0.97, -0.41] |
+
+  - NoveltyBench distinct classes (out of 16): 12.3 -> 9.0, -3.3 [-4.1, -2.55]; lc -3.2
+    [-3.9, -2.25].
+- **Among correct code, strategy clusters drop, but exact AST forms barely do.** The counts
+  cover the prompts where both checkpoints have at least 2 correct samples: 33 HumanEval+, 28
+  MBPP+ and 35 MATH-500.
+  - Code clusters: HumanEval+ 3.46 -> 2.30, -1.15 [-1.79, -0.55]; MBPP+ 3.36 -> 2.57, -0.79
+    [-1.43, -0.18]. Both hold under lc.
+  - AST-distinct: HumanEval+ -0.64 [-2.12, 0.82]; MBPP+ -0.75 [-1.54, 0.11], lc -0.84
+    [-1.58, -0.13].
+  - So the final model's correct programs still differ in form but share approaches. The
+    cluster thresholds are provisional (Q-013).
+  - The final model has more correct samples per prompt (higher pass@1), so the drop is not an
+    artifact of having fewer correct samples to count.
+  - MATH-500 clusters: 1.43 -> 1.03, -0.40 [-0.69, -0.17], but lc -0.07 [-0.50, 0.46]. Math
+    clustering is weak (kappa 0.29, 2026-12-18), so this carries no claim.
+- **Quality: pass@1 rises on HumanEval+ and MATH-500; pass@16 shows no difference anywhere.**
+  - pass@1: HumanEval+ +0.19 [0.11, 0.26]; MBPP+ +0.04 [-0.04, 0.11]; MATH-500 +0.13
+    [0.07, 0.20].
+  - pass@16: HumanEval+ +0.075 [0.000, 0.175]; MBPP+ 0.000 [-0.10, 0.10]; MATH-500 -0.05
+    [-0.125, 0.000].
+  - The MATH-500 pass@16 estimate points toward RQ2's crossover. But its CI reaches 0, and the
+    2048-token cap counts against the final model (next bullet). 40 prompts cannot settle it.
+- **The final model writes 1.3-2.4x more, and 18.8% of its MATH-500 samples hit the pilot's
+  2048-token cap.**
+  - Mean tokens, SFT -> final: HumanEval+ 204 -> 272, MBPP+ 115 -> 241, MATH-500
+    380 -> 912, NoveltyBench 134 -> 227.
+  - At the cap: 120/640 of the final model's MATH-500 samples (SFT: 2/640), and 7-12/640 on
+    the other tasks at 1024.
+  - So the MATH-500 lc estimates extrapolate: the two checkpoints' lengths barely overlap, and
+    the final model's are censored at 2048. The lc cluster CI's lower end (0.945) sits below 1,
+    the smallest possible count.
+  - For Q-012: Olmo 3 Instruct's MATH-500 outputs often exceed 2,048 tokens, so option (a)
+    (2,400 new tokens for every format) is out. Main keeps `max_new_tokens: null`, which is
+    option (b).
+  - D-045's 5% truncation flag fires on the pilot's MATH-500 cell for the final model. The
+    pilot needs no rerun.
+- **Token entropy does not track output diversity.**
+  - Final minus SFT: HumanEval+ +0.032 [0.010, 0.057], higher while Vendi drops. MBPP+ -0.089
+    [-0.119, -0.058]; MATH-500 +0.008 [-0.022, 0.038]; NoveltyBench -0.223 [-0.263, -0.187].
+  - The entropy is top-20 renormalized and biased low (2026-12-01). It is a mean over tokens,
+    so length also enters.
+  - RQ3 must therefore track both; entropy is no proxy for diversity.
+- **Throughput halves for long outputs.**
+  - Every cell ran at 2,930-3,220 tokens/s except the final model on MATH-500, at 1,650.
+  - This is consistent with Q-007: Olmo's KV cache (512 KiB per token) caps concurrency as
+    sequences grow, and each shard's long tail runs nearly alone. The cause is UNVERIFIED; the
+    KV-cache size vLLM logs would confirm it.
+  - The projection pools rates per task over both checkpoints (1,894 tokens/s on MATH-500), so
+    it underprices long-output checkpoints on math by about 15%.
+- **Units.**
+  - Logged: 2.14 units on the A100, at 5.4 units/h (UNVERIFIED rate). Generation including two
+    model loads: 0.297 h (1.60 units). Verify: 0.038 h (0.20). Metrics: 0.061 h (0.33).
+  - Setup and idle time are not logged. Load overhead is 3.2 min per model.
+- **Projection for `configs/experiments/main.yaml`** (generation and loads, 90.8-218.5 M
+  output tokens):
+  - A100 40GB: 12.3-29.8 h = 66.4-160.8 units (measured rates).
+  - L4: 30.9-152.3 h = 52.9-260.5 units. These are spec-scaled (x0.19-0.39 of the A100), and
+    Q-007 makes the costly end likelier for Olmo.
+  - MATH-500 is 77-84% of every cell's cost.
+  - Seven of the nine checkpoints are unmeasured. Their lengths range from Instruct-SFT's to
+    Instruct's at the full budget, which is a guess, not a bound.
+  - CPU stages at the A100 VM's speed: verify ~2.9 h, metrics ~3.9 h. That is ~37 units if
+    they run in an A100 session.
+- The budget plan is D-059 (PROPOSED).
 
 ## 2026-12-18: Colab driver, job queue and pilot configs (D-055 to D-058; no study results yet)
 

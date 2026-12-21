@@ -102,7 +102,9 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 - Pilot (D-057): `configs/experiments/pilot.yaml` (Instruct-SFT vs Instruct, 40 prompts per
   task). `scripts/pilot_report.py` prints its results with CIs and projects the units of
   `configs/experiments/main.yaml` (all core checkpoints, both decoders) on L4 and A100.
-- Proposed run order under the budget: Q-009 in DECISIONS.md.
+- Proposed run order under the budget: Q-009 in DECISIONS.md. The pilot's results are in
+  OBSERVATIONS 2026-12-20. The plan that replaces `main.yaml` with four staged configs and the
+  cut order is D-059 (PROPOSED).
 
 ## Compute constraints (hard)
 

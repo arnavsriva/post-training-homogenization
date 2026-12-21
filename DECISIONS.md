@@ -1323,6 +1323,82 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - Quantization: forbidden by CLAUDE.md.
   - CPU offload: far too slow, and still fp16 on a T4.
 
+## B9. The budget after the pilot (2026-12-20)
+
+### D-059 Fit about 97 units: four staged configs, contributions first, and the cuts below. PROPOSED (needs the author)
+- **Why.**
+  - The pilot (OBSERVATIONS 2026-12-20) projects `main.yaml` at 66-161 A100 units for
+    generation alone (53-261 on an L4). About 97 units are left: 100 minus the pilot's 2.1
+    logged units and its unlogged setup.
+  - Main also holds none of the contributions. Q-009 puts RQ3 and the RQ5 grid before the Tulu
+    replication. Its RQ3 as written (8 step checkpoints, all prompts, both decoders) would cost
+    112-152 units by itself.
+- **Plan.** Prices are A100 units for generation and loads, from the pilot's measured rates.
+  Ranges run from Instruct-SFT's lengths to Instruct's at the full budget, as in the
+  projection.
+
+  | Stage | Contents | Units |
+  |---|---|---|
+  | 1 `core` | Olmo Instruct-SFT, DPO, final; all prompts; native + deployed | 27-45 |
+  | 2 `rq3` | `step_100`, `step_200`, `step_300`, `step_400`; native; 100 prompts per task | 8-10 |
+  | 3 `rq5` | 3 extra decoders x Instruct-SFT, DPO, final; the same subset | 11-17 |
+  | 4 `replication` | Olmo base (native + deployed), Think-SFT (deployed), Tulu x4 (deployed); MATH-500 at 200 | 14-35 |
+  | | Total | 60-108 |
+
+  - Hold a reserve of about 10 units on top, for per-session setup, shards lost to
+    disconnects and D-045 reruns.
+  - After stage 1, re-project from its own usage, which measures DPO and both decoders. Then
+    size stages 2-4. Every finished stage is usable even if later ones never run (Q-009).
+  - Stage 1 supplies RQ3's ends (DPO = step 0, final = step 450) and RQ5's native and
+    deployed points, restricted to the subset's prompts.
+  - Each subset is a seeded subset of its task: 100 prompts (all of NoveltyBench), and 200 for
+    MATH-500 in stage 4. Paired comparisons use the prompts two cells share.
+  - 60-108 A100 units is 11-20 A100 hours of generation, which fits before 2027-01-02 if
+    A100s are available.
+- **Cut order.** The first cut loses the least per unit saved. The plan above applies cuts 1-6.
+  1. Run verify and metrics on a CPU runtime (`cpu_stage.ipynb`), not in the A100 session.
+     Saves ~37 units and loses nothing.
+  2. Drop k = 64 for RQ2 (Q-005). Saves 15-30 units. The crossover is then tested at k <= 16
+     on all of MATH-500 and MBPP+, and a crossover beyond k = 16 stays invisible (stated as a
+     limitation).
+  3. Run RQ3 at 4 steps, native only, on 100 prompts per task. Q-009 planned 8 steps on all
+     prompts with both decoders. Saves ~100-140 units.
+  4. Drop Tulu's native decoder. Saves 12-38 units. Tulu keeps deployed, which is Karouzos et
+     al.'s protocol, and the decoder contrast stays on Olmo (RQ5).
+  5. Use a seeded 200 of MATH-500 in the replication-only cells. Saves 1.4-4.8 units per cell,
+     10-33 over the seven cells.
+  6. Drop Think-SFT's native decoder. Saves 3-10 units. Its own `generation_config.json`
+     samples at T 0.6 / top_p 0.95 anyway.
+  7. If the re-projection needs it, cut the RQ5 grid to 2 extra decoders. Saves 3-5 units.
+  8. Drop Olmo base's deployed decoder. Saves 2-5 units.
+  9. Run stage 1's deployed decoder on the 100-prompt subset only. Saves 10-17 units.
+     Karouzos et al. already ran Olmo 3 at this setting, so adding Tulu is worth more than
+     repeating their run in full.
+  10. Last resort: drop Tulu, so RQ1 covers one lineage.
+  - Cuts 7-9 bring the high end down to about 81 units.
+  - Never cut:
+    - Olmo Instruct-SFT, DPO and final, native, on all prompts (RQ2's power and RQ1's core);
+    - k = 16;
+    - bf16 (no quantization);
+    - the full output budget (Q-012 option b).
+- **GPU.** Use an A100 for every Olmo job. An L4 likely costs more per token: Q-007, and the
+  pilot projection (L4 53-261 against A100 66-161 units).
+- **Rejected.**
+  - Running `main.yaml` as configured. It is over budget at its likely end and leaves nothing
+    for RQ3 and RQ5, the contributions.
+  - Capping output length, for example 2048 for math. 18.8% of the final model's MATH-500
+    samples would be cut, biasing pass@k against it, and D-045's reruns would cost the saving
+    back.
+  - k = 8. It halves the cost but drops pass@16 and halves the samples the strategy counts
+    rest on. Karouzos et al. also use K = 16.
+  - An L4 to save units. For Olmo it is likely more expensive per token (Q-007).
+  - Fewer prompts everywhere (say 200 per task). It weakens RQ2 most, where power matters.
+- **Open (needs the author or a measurement).**
+  - The RQ5 grid's decoders. They are priced here as 3 extra decoders on the subset, and high
+    temperatures without min-p may run long.
+  - The Colab CPU runtime's unit rate. It is not in `compute.yaml`.
+  - The units Colab actually deducted for the pilot, to check the 5.4 units/h rate.
+
 ## C. Open questions that need the author (2026-11-28)
 
 - **Q-001 Truncation at 4096 tokens.** Olmo 3 Instruct ships `max_new_tokens` 32768 and the
@@ -1363,6 +1439,10 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
 - **Q-005 k = 16 vs the pass@k crossover.** Yue et al. (2025) report base models overtaking RL
   models at large k. With k = 16 we can only see a crossover that happens at k <= 16. Option:
   k = 64 on a subset of MATH-500 and MBPP+ for the final RLVR and its DPO parent only.
+  Update 2026-12-20: D-059 proposes dropping k = 64, which would cost 15-30 units. The test
+  runs at k <= 16 on all 497 + 375 prompts instead. On the pilot's 40 prompts, MATH-500
+  pass@16 is -0.05 [-0.125, 0.000] for final vs SFT, so the full set's ~3.5x tighter CI could
+  show a crossover at k = 16 if one exists.
 - **Q-006 Budget estimate (rough, UNVERIFIED until measured).** RQ1 + RQ3 + RQ4 need about
   18 models (8 lineage stages, 8 extra RL checkpoints, 2 RL-Zero). With 1,142 prompts (164 + 378
   + 500 + 100 curated NoveltyBench), k = 16 and 2 decoders, that is ~658k samples. At an assumed
@@ -1370,11 +1450,16 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   GPU-hours before RQ5. The real throughput must come from the first Colab run.
   Update 2026-11-28 (D-031): Think-SFT adds a 19th model, and the RQ5 grid and RQ2's k = 64
   subset come on top. Re-estimate after the throughput run (Q-009).
+  Update 2026-12-20: replaced by the pilot's measured projection (OBSERVATIONS 2026-12-20).
+  The plan is D-059.
 - **Q-007 Olmo 3 7B is KV-cache-bound on an L4.** Its config has 32 KV heads (full MHA):
   512 KiB of bf16 KV cache per token, vs 128 KiB for Llama 3.1 8B (8 KV heads). After 14.6 GB of
   weights, an L4 holds roughly 11k cached tokens, i.e. low concurrency. Prefer A100 sessions
   for Olmo runs. An fp8 KV cache would also change numerics, so treat it as forbidden under
   D-012 unless the author decides otherwise.
+  Update 2026-12-20: the pilot is consistent with this even on the A100. Throughput drops
+  from ~2,950 to 1,650 tokens/s on the final model's long MATH-500 outputs. The L4 is still
+  unmeasured. D-059 keeps every Olmo job on an A100.
 - **Q-008 Sampling Think-SFT within 4096 tokens (added 2026-11-28, D-029).**
   - Facts, checked on the Hub at 6ff857587e04: the chat template's generation prompt ends with
     `<|im_start|>assistant\n<think>`, so every sample opens a reasoning trace.
@@ -1418,6 +1503,11 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
     (`configs/experiments/pilot.yaml`, Instruct-SFT vs Instruct, 40 prompts per task). Step 1
     plus step 4 are `configs/experiments/main.yaml`. `scripts/pilot_report.py` projects its
     units; what to cut, if anything, is decided once the pilot report is in.
+  - Update 2026-12-20 (D-059, PROPOSED): the pilot report is in. `main.yaml` projects at
+    66-161 A100 units, so D-059 replaces it with four staged configs. Their order is core
+    Olmo, RQ3, RQ5, then the replication cells, which follows this list's principle. D-059
+    also gives the cut order. RQ3's 8 steps with both decoders on all prompts would cost
+    112-152 units alone, so D-059 runs 4 steps, native, on 100 prompts.
 - **Q-010 Tulu 3 and the BOS token (added 2026-11-30).** Tulu 3's chat template has no
   `bos_token`, so its chat inputs start without `<|begin_of_text|>`. Our tokenization matches
   transformers' own `apply_chat_template(tokenize=True)` exactly, but whether Tulu was *trained*
@@ -1451,6 +1541,10 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
     exceed 2,400 tokens, take (a) with `max_new_tokens: 2400`; otherwise (b).
   - Update 2026-12-01: under D-045, truncation is reported per format (each format is its
     own cell), and cells above 5% get a rerun at 4096 new tokens whatever the main budget.
+  - Update 2026-12-20 (pilot): 18.8% of Olmo 3 Instruct's MATH-500 samples hit the pilot's
+    2,048-token cap, so its outputs do not rarely exceed 2,400 tokens, and (a) is out. Main
+    keeps `max_new_tokens: null` with truncation reported per format, which is (b).
+    PROPOSED, pending the author's word along with D-059.
 
 - **Q-013 The strategy annotation study (added 2026-12-18, D-053).** The clustering
   thresholds (code 0.08, math 0.16) are calibrated only on hand-written sets, and the math one
