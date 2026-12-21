@@ -1,29 +1,25 @@
-# Think chain (optional, last in configs/queue.yaml; D-062, D-069). Every prompt, k = 16, native.
-# Think-SFT -> Think-DPO -> Think, reasoning in a <think> block: the chat format's instruction
-# with no assistant prefix or stop strings, graded after </think> (reasoning_chat, D-070), with
-# Think-SFT's budgets, context length and A100 requirement. Think-SFT itself is in main.yaml
-# (run `core`): it is the Instruct chain's warm start, and the Think chain's analysis reads its
-# samples there (same checkpoint, format, decoder, budgets and seed).
+# Think chain (last on Colab in configs/queue.yaml; D-062, D-069, D-072). Every prompt, k = 16,
+# native. Think-SFT -> Think-DPO -> Think, reasoning in a <think> block: the chat format's
+# instruction with no assistant prefix or stop strings, graded after </think> (reasoning_chat,
+# D-070), with the equal budgets of every stage (D-072) and an A100. Think-SFT itself is in
+# main.yaml (run `core`): it is the Instruct chain's warm start, and the Think chain's analysis
+# reads its samples there (same checkpoint, format, decoder, budgets and seed).
 name: think
 backend: vllm
 seed: 20261130
 k: 16
-max_new_tokens: null
-max_model_len: 4096
+max_new_tokens: null  # per task below: 2048, MATH-500 4096 (D-072)
+max_model_len: 6144  # longest input (base few-shot MATH-500, 1681) + 4096 (D-072)
 shard_size: 50
 entropy_topk: 20
 entropy_threshold: 1.0
 decoders: [native]
 models:
-  - {lineage: olmo3_7b_think, stage: dpo,
-     max_new_tokens: {humanevalplus: 2048, mbppplus: 2048, math500: 4096, noveltybench: 2048},
-     max_model_len: 5120, min_gpu_memory_gb: 32}
-  - {lineage: olmo3_7b_think, stage: rlvr,
-     max_new_tokens: {humanevalplus: 2048, mbppplus: 2048, math500: 4096, noveltybench: 2048},
-     max_model_len: 5120, min_gpu_memory_gb: 32}
+  - {lineage: olmo3_7b_think, stage: dpo, min_gpu_memory_gb: 32}
+  - {lineage: olmo3_7b_think, stage: rlvr, min_gpu_memory_gb: 32}
 tasks:
-  - {task: humanevalplus}
-  - {task: mbppplus}
-  - {task: math500}
-  - {task: noveltybench, split: curated}
+  - {task: humanevalplus, max_new_tokens: 2048}
+  - {task: mbppplus, max_new_tokens: 2048}
+  - {task: math500, max_new_tokens: 4096}
+  - {task: noveltybench, split: curated, max_new_tokens: 2048}
 vllm: {gpu_memory_utilization: 0.90, enforce_eager: false}

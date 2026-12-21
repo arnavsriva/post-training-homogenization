@@ -14,10 +14,11 @@ gpus:
      memory_bandwidth_gbs: 1555, memory_gb: 40, spec_source: "NVIDIA A100 datasheet, SXM4 40GB (624 TFLOPS with sparsity)"}
   - {pattern: "A100.*80\\s*GB", units_per_hour: 7.5, memory_gb: 80}
 
-# The monthly allowance scripts/status.py compares the projection against (CLAUDE.md: about 100
-# Colab Pro units per month). Pass --used with the figure Colab shows: usage.jsonl logs model
-# loads and generation only, not setup, idle time or killed sessions.
-budget_units: 100
+# The allowance scripts/status.py compares the Colab projection against: Colab Pro+, 600 units
+# (D-072; it was Pro's 100). Pass --used with the figure Colab shows: usage.jsonl logs model
+# loads and generation only, not setup, idle time or killed sessions. Modal's share is priced
+# in dollars against configs/modal.yaml's cap.
+budget_units: 600
 # Throughput and output lengths status.py projects with until usage.jsonl has GPU shards of the
 # plan's own runs (D-067). From the pilot report of 2026-12-20 (OBSERVATIONS; A100-SXM4-40GB,
 # 40 prompts per task, native, Instruct-SFT and the final model): tokens_per_s pools both

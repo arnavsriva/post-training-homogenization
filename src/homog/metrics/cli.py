@@ -22,7 +22,7 @@ from pathlib import Path
 
 from homog.analysis.diversity_summary import load_metric_records, metrics_report, print_report
 from homog.generate.config import METRICS_DIR, load_experiment, resolve_output_root
-from homog.generate.usage import USAGE_FILE, UsageLog, detect_device, load_compute_rates
+from homog.generate.usage import UsageLog, detect_device, load_compute_rates, usage_path
 from homog.metrics.config import load_metrics_settings
 from homog.metrics.embed import HFEmbedder
 from homog.metrics.partition import NoveltyBenchClassifier
@@ -118,7 +118,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     compute = config_dir / "compute.yaml"
     rates = load_compute_rates(compute) if compute.exists() and device != "cpu" else None
-    UsageLog(root / USAGE_FILE, detect_device(), rates).log(
+    UsageLog(usage_path(root), detect_device(), rates).log(
         "metrics",
         wall,
         run=config.name,

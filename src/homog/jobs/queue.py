@@ -29,11 +29,15 @@ from homog.generate.shards import write_bytes_atomic
 
 JobKind = Literal["generate", "verify", "metrics", "check"]
 Resource = Literal["gpu", "cpu"]  # gpu: needs a GPU; cpu: runs anywhere
+# Where a GPU job runs (D-072): the Colab runner takes colab and any; the Modal share
+# (modal_app.py) takes modal. CPU jobs run on the Drive side, wherever a CPU runner is.
+Platform = Literal["colab", "modal", "any"]
 
 TODO_FILE = "jobs_todo.yaml"
 DONE_FILE = "jobs_done.yaml"
 FAILED_FILE = "jobs_failed.yaml"
 STOPS_FILE = "stops.yaml"  # lineages a sanity check stopped (D-066)
+MOVES_FILE = "platform_moves.yaml"  # Modal jobs moved to the Colab queue (D-075)
 LOCK_FILE = ".lock"
 LOCK_STALE_S = 120.0  # a lock older than this was left by a dead process
 HEADER = (
@@ -65,6 +69,11 @@ class Job(_Strict):
     # The smallest GPU memory (GB) it may run on (a model entry's min_gpu_memory_gb, D-070):
     # smaller GPUs leave it for a larger one and run the other jobs.
     min_gpu_memory_gb: float | None = None
+    platform: Platform = "any"  # the plan group's (D-072); CPU jobs: any
+    # Planned output tokens at the budget (samples x cap), set at seed time; the Colab GPU
+    # runner ranks jobs by it (D-074). None: not estimated (plan order only).
+    est_tokens: float | None = None
+    moved: str | None = None  # set on load for a Modal job the Colab queue took over (D-075)
 
     @property
     def lineage(self) -> str:
@@ -109,6 +118,16 @@ class StopEntry(_Strict):
     by: str  # the check job
     time: str
     reasons: list[str] = []
+
+
+class MoveEntry(_Strict):
+    """A Modal job the Colab queue takes over (D-075): refused by the spend cap, failed on
+    Modal, or moved by hand after the 36-hour fallback."""
+
+    job_id: str
+    to: Platform = "colab"
+    reason: str
+    time: str
 
 
 class QueueState(_Strict):
@@ -172,11 +191,42 @@ class JobQueue:
         return data
 
     def load(self) -> QueueState:
-        return QueueState(
+        """The queue, with the platform moves applied to the jobs they name."""
+        state = QueueState(
             todo=[TodoEntry.model_validate(d) for d in self._read(TODO_FILE)],
             done=[DoneEntry.model_validate(d) for d in self._read(DONE_FILE)],
             failed=[FailedEntry.model_validate(d) for d in self._read(FAILED_FILE)],
         ).normalized()
+        moves = {m.job_id: m for m in self.moves()}
+        if moves:
+            state.todo = [
+                e.model_copy(update={"platform": moves[e.id].to, "moved": moves[e.id].reason})
+                if e.id in moves and e.resource == "gpu"
+                else e
+                for e in state.todo
+            ]
+        return state
+
+    # -- platform moves (D-075) ----------------------------------------------------------------
+
+    def moves(self) -> list[MoveEntry]:
+        return [MoveEntry.model_validate(d) for d in self._read(MOVES_FILE)]
+
+    def add_moves(self, moves: Sequence[MoveEntry]) -> list[MoveEntry]:
+        """Record moves (a job already moved keeps its first record). Returns the new ones."""
+        with self._lock():
+            old = self.moves()
+            known = {m.job_id for m in old}
+            new = [m for m in moves if m.job_id not in known]
+            if new:
+                rows = [m.model_dump(mode="json") for m in [*old, *new]]
+                head = (
+                    "# Modal jobs the Colab queue runs instead (D-075): refused by the spend\n"
+                    "# cap, failed on Modal, or moved by `python -m homog.jobs move`.\n"
+                )
+                body = yaml.safe_dump(rows, sort_keys=False, width=100, allow_unicode=True)
+                write_bytes_atomic(self.dir / MOVES_FILE, (head + body).encode("utf-8"))
+            return new
 
     def _write(self, name: str, entries: Sequence[BaseModel]) -> None:
         rows = [e.model_dump(mode="json", exclude_defaults=False) for e in entries]

@@ -1906,6 +1906,266 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - Per-task panels only: RQ1 is per domain. `summarize_metrics.py` still prints per task.
   - Unpaired per-stage means: a transition's CI must come from the same prompts on both sides.
 
+## B13. Two platforms: the full scope on Modal and Colab Pro+ (2026-12-21)
+
+### D-072 Full scope restored, split between Modal and Colab Pro+; equal budgets; one pinned environment. ADOPTED (the author, 2026-12-21; supersedes D-062's cuts and D-069's single platform)
+- **The author's instruction**, 2026-12-21: "Restore the FULL scope; ignore my earlier cuts.
+  Keep the equal-budget fix."
+- **Queue** (`configs/queue.yaml`, each group with its platform):
+  1. `olmo_core_native` (Colab): base, Think-SFT, Instruct-SFT, Instruct-DPO, Instruct;
+  2. `tulu_core_native` (Modal);
+  3. `rlzero` (Modal): Olmo 3 RL-Zero Code and Math, Olmo 3.1 RL-Zero Code and Math, each
+     on its own domain's tasks in `raw_chat`, native (D-064);
+  4. `rl_trajectory` (Modal): the six `step_XXX` branches; its DPO (step 0) and final
+     points are copies of Colab's Olmo core (pending-copy);
+  5. `decoding_sweep` (Modal): T 0.6, 0.8, 1.2 and min-p 0.1 at T 1.5 for Olmo base, SFT,
+     DPO and final, 150 prompts per task. Its T 1.0 cells are the native config, so they are
+     pending-copy too and are filled from Colab's Olmo core shards (D-063);
+  6. `tulu_deployed` (Modal, `if_under_cap`): admitted only after the rest of the Modal share
+     has finished, and only if it fits under the cap (D-075);
+  7. `olmo_deployed` (Colab): the full grid, Think-SFT included;
+  8. `think` (Colab): Think-DPO and Think (`reasoning_chat`; Think-SFT's samples are core's).
+  Colab runs groups 1, 7 and 8 in that order, then any Modal job handed over (D-075). No
+  Colab job depends on a Modal job (`plan.py` refuses such a plan), so Colab may start at any
+  time.
+- **Equal budgets**: `max_new_tokens` 2048 for HumanEval+, MBPP+ and NoveltyBench and 4096 for
+  MATH-500, the same for every stage (base and Think-SFT included). They are set per task in
+  all four experiment configs, and no model keeps a budget of its own. `max_model_len` 6144 =
+  the longest input (Tulu base few-shot MATH-500, 1681 tokens) + 4096, rendered with
+  `scripts/preview_inputs.py` on 2026-12-21 for every checkpoint and format, so no prompt
+  loses budget to context (OBSERVATIONS 2026-12-21).
+  - The question of whether truncation reruns may raise `max_model_len` above 4096 (D-045) is
+    moot: every stage now runs at 6144, which leaves room for a 4096-token rerun of any
+    prompt.
+  - The run is still named `core`. Shards written under another budget fail the fingerprint
+    check (`FingerprintMismatchError`) rather than mixing; move such a unit aside by hand.
+- **RL-Zero "as originally planned"** = Olmo 3 Code and Math (D-064) plus the optional
+  Olmo 3.1 Code and Math (D-026). All four were verified at their pinned SHAs with
+  `scripts/verify_hub.py` on 2026-12-21.
+  - **RL-Zero-Mix is blocked**: its config declares `Olmo2RetrofitForCausalLM` (model type
+    `olmo2-retrofit`, transformers 4.54.0.dev0), which transformers 5.22.2 does not recognize
+    (preview_inputs fails). vLLM 0.34.0 support is UNVERIFIED. It stays out until the stack
+    supports it; its config is not patched.
+  - **Risk to check after the first shards**: the Olmo 3.1 Code template asks for the
+    solution "in form ```\npython\nCODE\n```", with `python` on its own line under the fence.
+    If the model copies that, the extracted block starts with a bare `python` line, which
+    fails as a NameError. That is a grading-only fix, made on CPU with `--recompute`.
+- **One environment on both platforms**: the Modal image installs `requirements-colab.txt`
+  (vLLM 0.34.0, torch 2.14.0, transformers 5.22.2) with pip on Python 3.12, Colab's Python
+  (D-054). Every record logs its library versions, platform and GPU (D-073).
+  - Modal's own client is not in that environment. Its SDK pins protobuf < 7, so it runs
+    from its own install (`requirements-modal.txt`, D-076).
+- **Each lineage stays on one platform**: Olmo Instruct, Think-SFT and the Think chain on
+  Colab; Tulu and RL-Zero on Modal. The exceptions are the RL trajectory and the decoding
+  sweep, Olmo checkpoints run on Modal and compared against Colab's Olmo core outputs.
+  Their comparisons cross platforms (H100 or A100-80GB vs Colab's A100 or L4) with identical
+  pins, seeds and settings. The `platform` and `gpu_name` of every record (D-073) let the
+  analysis check for a platform effect.
+  - A job Modal hands over to Colab (D-075) breaks this rule for its lineage. The records
+    show where each shard ran.
+- **Colab Pro+**: `budget_units` 600 in `compute.yaml` (was Pro's 100).
+- **Rejected.**
+  - Everything on Colab: the full set is about 130-500 A100 units, and its ~200 GPU hours
+    at Colab's pace overrun the ARR deadline.
+  - Everything on Modal: the full set's high projection is past $100.
+  - Splitting a lineage's stages across platforms: RQ1's transitions would then compare
+    GPUs as well as stages.
+  - Per-model budgets (D-070's Think-SFT budget): base and reasoning stages would get more
+    tokens than the others, which biases the length-dependent metrics.
+
+### D-073 Every record and usage row says where it ran: `platform` and `gpu_name`. ADOPTED
+- `GenerationRecord` schema 3 adds `platform` (colab, modal or local) and `gpu_name`
+  (nvidia-smi). Every `usage.jsonl` row gets `platform`.
+- `homog.platform.detect_platform`: `$HOMOG_PLATFORM` if set (the Modal image sets it), else
+  Modal's or Colab's own environment variables (`MODAL_TASK_ID` / `MODAL_IMAGE_ID`,
+  `COLAB_RELEASE_TAG` / `COLAB_BACKEND_VERSION`), else local.
+- Colab units are counted from Colab's rows only. A row with no platform (before D-073) is
+  Colab's.
+- Modal jobs write their usage to `usage/modal/<job>__<stamp>.jsonl` (`$HOMOG_USAGE_FILE`),
+  one file per container call, so parallel containers never append to one file.
+- **Rejected**: inferring the platform from the hostname, which neither platform documents.
+
+### D-074 Parallel-safe job claims; done only with complete manifests; Colab's GPU preference. ADOPTED
+- **Claims** (`homog.jobs.claims`, replacing `lease.py`). A runner claims a job by creating
+  `queue/claims/<job>/<generation>.json` with `O_CREAT | O_EXCL`. The file holds the
+  session id, host, pid, GPU, the claim time and a heartbeat.
+  - **Heartbeat** every 3 minutes. A claim with no heartbeat for 20 minutes is stale, and the
+    next generation may take it. On the same host, a claim is live while its process runs.
+  - **Settling on Drive**: a claim on a Drive mount is re-read after 20 s, because Drive
+    syncs files between machines with a delay. A claim another machine replaced in that
+    window is dropped.
+  - **After winning a claim**, the runner reads the queue again and skips (and releases) a job
+    another runner has just finished.
+  - **A runner that loses its claim** (another session took a job it presumed dead) stops its
+    subprocess and leaves the job to the new holder.
+  - **Claim files are never deleted**. `python -m homog.jobs unlock JOB` writes a newer,
+    released generation.
+  - Tested with two concurrent CPU worker processes on 12 jobs: each job ran exactly once, and
+    both workers took jobs (`tests/test_platforms.py`).
+- **Done only when the outputs are complete** (`homog.jobs.complete`). An exit 0 counts only
+  if every unit's manifest lists every planned shard with its files at the recorded sizes:
+  generation for generate jobs, verdicts for verify jobs, metrics for metrics jobs, and the
+  report for checks. Otherwise it is a failed attempt ("exited 0 but its outputs are
+  incomplete"). A job is marked done before its claim is released.
+- **GPU preference on Colab**: plan groups keep their order, and jobs moved over from Modal
+  come last. Within a group, a GPU with at least 32 GB (an A100) takes the jobs only it can
+  run (`min_gpu_memory_gb`) first, then the largest by planned output tokens (`est_tokens`,
+  set at seed time: prompts x k x cap). A smaller GPU (L4) takes the smallest first.
+  - This reading of "A100-only first" applies within each group, so Olmo core native still
+    runs before the deployed grid. The alternative, A100-only jobs first across the whole
+    queue, would run the optional Think chain before the RQ1 deployed cells.
+- **A GPU runner takes only its platform's jobs** (`--platform`; detected, local counts as
+  Colab). CPU jobs run on the Drive side whatever platform generated them.
+- **A second user**: the notebooks' only per-user parameter is `DRIVE_ROOT`, the path of the
+  shared folder's shortcut. Each user's own `HF_TOKEN`, `GITHUB_TOKEN` and, optionally,
+  `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` come from that user's Colab secrets and are never
+  printed. A preflight (`python -m homog.jobs.preflight`) runs before any claim. It checks:
+  - the GPU (T4 refused);
+  - write access to Drive (write, read back, remove a probe file);
+  - Llama 3.1 access, by downloading its `config.json` with the user's token. This is a
+    hard failure only if the queue gives Colab a Tulu job; otherwise it is a warning.
+- **Rejected.**
+  - The single overwritten lease file (D-055): two machines could both take a stale lease,
+    and it kept no history.
+  - A lock server, or Modal Dicts for Colab's claims: these add infrastructure that both
+    platforms and a second user would need credentials for.
+  - Marking done on exit 0 alone: a stage that exits 0 with a short shard list (a `--limit`
+    left in a command, a skipped task) would be counted as finished.
+
+### D-075 The Modal share: one container per checkpoint, metered against a $100 cap. ADOPTED
+- **`modal_app.py`**:
+  - **Image**: D-072's environment.
+  - **Volumes**: `homog-models` (the HF cache, `HF_HOME`; every checkpoint and dataset is
+    downloaded once, by the first job that needs it) and `homog-outputs` (the Drive layout).
+  - **Secret**: `huggingface-secret`, which provides `HF_TOKEN`.
+  - **GPU**: H100, with A100-80GB as the fallback; 4 CPU cores and 32 GiB per container.
+  - **Each job** runs the Colab runner's own command (`job_command`): the unchanged
+    `python -m homog.generate`, plus `--keep-cache`, with the Volume as its output root.
+- **Launch**:
+  - `modal deploy modal_app.py`, then `modal run modal_app.py::launch`. Spawned calls of a
+    deployed app outlive the local process.
+  - `launch` first runs the deployed app's environment probe and refuses to start unless the
+    secret's `HF_TOKEN` can read `meta-llama/Llama-3.1-8B`: Tulu base is in the first wave,
+    and a gated failure there would cost a container start and hand the job to Colab.
+    `modal run modal_app.py::check` prints the same probe: the pins, whether the token is
+    valid, and Llama access. On 2026-12-21 the secret's token was rejected by the Hub
+    (OBSERVATIONS).
+  - `modal run modal_app.py::plan` prints the admission decisions and spends nothing.
+  - `modal app stop homog` stops everything; finished shards stay.
+- **Metering** (`homog.modal_share.ledger`, files on the Volume under `modal/`). Each
+  container call writes `modal/ledger/<job>/<stamp>.json` at its start and every minute:
+  - GPU seconds, CPU core-seconds and GiB-seconds at the reservation (memory at the larger of
+    the reservation and the cgroup peak), and their dollars;
+  - the prices are the author's (H100 $0.001192/s, A100-80GB $0.000747/s, CPU
+    $0.0000131/core/s, memory $0.00000222/GiB/s), UNVERIFIED against modal.com/pricing.
+  - Metered dollars are an estimate. The billed figure is `modal billing report`, which
+    shows full hours only. Container start-up before the job's clock, image builds, and the
+    CPU functions (admission, inventory, pack) are not metered; a $3 reserve is held back for
+    them.
+- **Admission** (`homog.modal_share.admission`, run by a serialized CPU function).
+  - **Projection**: each job is projected the way status.py projects Colab units
+    (`budget.job_cost`), priced on Modal's GPUs. The H100 throughput is scaled from the
+    measured or prior A100 by spec ratios until a Modal shard is measured.
+  - **Allowance**: 1.5 x the job's high projection on the H100. The container stops itself
+    past its allowance.
+  - **The rule**: a job is admitted only if spent + committed + its allowance <= $100 - $3,
+    where committed is what admitted jobs may still spend. The cap holds even if every job
+    runs to its allowance.
+  - **Order**: jobs are admitted in plan order. The first that does not fit waits, and so do
+    the jobs after it, until running jobs finish and release what they did not spend. Each
+    finished job runs the admission again. A job is rejected only if it does not fit with
+    nothing else running.
+  - **`tulu_deployed`** (`if_under_cap`) waits until every other Modal job has finished.
+  - **Never back to Modal**: a rejected job goes to the Colab queue for good.
+- **Handing a job to Colab** (`modal/rejected/<job>.json`, applied to the Drive queue by the
+  sync as `queue/platform_moves.yaml`). This happens to a job that:
+  - does not fit under the cap;
+  - fails twice (a non-zero exit, or exit 0 with incomplete outputs);
+  - exceeds its allowance;
+  - nears the container's 20-hour timeout;
+  - or is lost for an hour with no heartbeat.
+  The Colab runner resumes it from its shards, after Colab's own jobs.
+- **The 36-hour fallback**: status.py warns loudly if the share is unfinished 36 hours after
+  `modal/launch.json`, or if Modal jobs failed or were lost. It prints `modal app stop homog`
+  and `python -m homog.jobs move --all-modal --reason ...`, which hands every unfinished
+  Modal job to Colab.
+- **Sanity checks (D-066) cannot hold a Modal lineage**: Tulu's stages run in parallel, so a
+  check (CPU, on the Drive side after the sync) flags a problem but cannot stop stages
+  already running. The test job (Tulu SFT, 5 prompts per task) is verified and checked on
+  CPU before the launch to catch a prompt-format bug first.
+- **The test job** (`modal run modal_app.py::test`, configs/modal.yaml `test`) runs under its
+  own id (`modal_test/...`) and output root (`modal_test/` on the Volume). Its `--limit`
+  shards never mix with the real layout, and its cost counts against the cap.
+- **Rejected.**
+  - **A long-running coordinator function**: Modal caps a function at 24 hours, short of the
+    36-hour window.
+  - **Admitting everything up front at 1.5 x the high projection**: before anything was
+    measured, this rejected a third of the share to Colab. The full prior projection is
+    $25-99 on H100, or up to $137 on the A100-80GB fallback.
+  - **Allowances priced on the dearer fallback GPU**: they would double the commitment for a
+    GPU Modal may never assign. A job that lands on an A100-80GB and runs out of allowance
+    hands the rest to Colab instead.
+  - **A CPU prefetch stage for the checkpoints**: about a minute of GPU time per checkpoint
+    (~$0.08 each) saves nothing that justifies another stage. Each checkpoint has one job
+    per wave, so no two containers download the same one at once.
+
+### D-076 Results in three copies: the Modal Volume (complete set), Drive (working copy), the laptop. ADOPTED
+- **The three copies.**
+  1. **Modal Volume `homog-outputs`**: the complete set. It holds Modal's shards, and
+     Colab's are pushed up to it (`--drive-to-modal`), all in the Drive layout. The Modal
+     ledger is under `modal/`, and the test job's outputs under `modal_test/`. No script
+     ever deletes or overwrites a file there; only the author deletes it, by hand. The model
+     cache `homog-models` is separate and may be cleared after the runs.
+  2. **Google Drive**: the working copy for Colab and the analysis:
+     `/content/drive/MyDrive/acl2027/generations` on Colab. A second user uses their
+     shortcut to the shared folder (`DRIVE_ROOT` in the notebooks).
+  3. **The laptop**: `./results/<run>/` (the run's folders in the output-root layout, so
+     `HOMOG_OUTPUT_ROOT=results/<run>` works for analysis), and `./backups/<run>_<date>.zip`
+     with `<zip>.sha256`.
+- **Commands** (`scripts/`, thin over `homog.sync`):
+  - `sync_results.py --modal-to-drive` copies Modal's shards into Drive. It then marks the
+    Modal jobs complete on Drive as done, moves handed-over jobs to the Colab queue, and runs
+    the pending-copy jobs whose Colab sources are done.
+  - `sync_results.py --drive-to-modal` pushes Colab's shards up. The Colab notebook runs it
+    at the start and the end of every session, and the CPU notebook after its jobs.
+  - `pull_results.py --run R [--from drive|modal]` copies into `./results/R/`. The Volume is
+    read with `modal volume get`.
+  - `snapshot.py --run R` writes `./backups/R_<date>.zip` (with `SHA256SUMS` inside) and its
+    `.sha256`; it never overwrites a backup.
+  - `check_copies.py --modal --drive D --run R` compares the shard lists and sha256 of the
+    Volume, Drive and the laptop.
+  - All of them are resumable and skip what is already there. Each file is checked against
+    the sha256 its manifest records before it is placed, and shard files are written before
+    the manifest that lists them.
+- **Never overwriting the Volume.**
+  - Uploads use `modal volume put` without `--force`.
+  - A unit that gains shards after it reached the Volume gets the merged manifest as
+    `manifest.sync-<stamp>.json`. Readers of the Volume take the union of a unit's
+    `manifest*.json` files, which must share one fingerprint.
+  - Another file that changed (a re-run check report, Colab's growing `usage.jsonl`) goes up
+    as `<stem>.v<sha8><suffix>`. Usage readers count a row once across these copies.
+  - On the Volume only the Modal job producing a unit writes that unit, while it runs.
+- **Not copied**: `embeddings/` (a cache rebuilt from the shards), `queue/` (Drive's own
+  state) and temp files. Modal-owned files (`modal/`, `usage/modal/`) are never pushed up;
+  on Drive they are replaced when they change.
+- **Access to the Volume** is through the `modal` CLI in its own environment
+  (`requirements-modal.txt`, `modal==1.4.2`; `$HOMOG_MODAL_BIN`). The SDK needs protobuf < 7,
+  and `requirements.txt` pins 7.37.0. Listing and batched downloads are `modal run
+  modal_app.py::inventory` / `::pack`; uploads are `modal volume put`.
+- **Where the syncs run**: the sync needs Drive and Modal access in one place.
+  - **On Colab**: the author's Modal token as Colab secrets.
+  - **On the laptop**: Google Drive for desktop. It is not installed on this laptop
+    (2026-12-21: no Drive app in /Applications, `~/Library/CloudStorage/` empty), so the
+    Drive legs run on Colab until it is installed; `--drive-root` then takes the mirror path
+    (`~/Library/CloudStorage/GoogleDrive-*/My Drive/acl2027/generations`).
+- **`.gitignore`**: `results/`, `backups/`, any `GoogleDrive-*` or `CloudStorage` path, and the
+  Modal CLI environment. Raw outputs never go into Git.
+- **Rejected.**
+  - rclone or the Drive API: another tool and another credential for each user.
+  - The Modal SDK in `.venv`: it downgrades protobuf below the pin.
+  - Overwriting manifests on the Volume: the author's rule.
+  - Syncing the embedding cache: large, and rebuilt from the shards.
+
 ## C. Open questions that need the author (2026-11-28)
 
 - **Q-001 Truncation at 4096 tokens.** Olmo 3 Instruct ships `max_new_tokens` 32768 and the

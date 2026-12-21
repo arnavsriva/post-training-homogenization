@@ -1,35 +1,35 @@
-# Core grid (RQ1, RQ2, RQ4; D-062). Every prompt, k = 16, native and deployed.
+# Core grid (RQ1, RQ2, RQ4; D-062, D-072). Every prompt, k = 16, native and deployed.
 # - RQ1 on two lineages: Olmo 3 Instruct base -> Think-SFT -> Instruct-SFT -> Instruct-DPO ->
 #   Instruct (5 stages, D-069), and Tulu 3 base -> SFT -> DPO -> final.
 # - Think-SFT, the warm start Instruct-SFT is trained from (D-029, D-069), reasons in a <think>
-#   block: reasoning_chat, graded after </think> (D-070). Native only. Its own budgets (MATH-500
-#   4096, code and NoveltyBench 2048 new tokens) need max_model_len 5120, above D-012's 4096 by
-#   the author's decision of 2026-12-20, and an A100: the runner leaves it for an A100 session
-#   on an L4 (Q-007). Its deployed and sweep passes run only if budget is left at the end.
+#   block: reasoning_chat, graded after </think> (D-070). It runs both decoders, and only on an
+#   A100 (min_gpu_memory_gb 32; the runner leaves it for an A100 session on an L4).
+# - Equal budgets for every stage (D-072): 2048 new tokens on HumanEval+, MBPP+ and NoveltyBench,
+#   4096 on MATH-500, max_model_len 6144. No model has a budget of its own.
 # - RQ2: the final models against their DPO parents, pass@k at k <= 16 on all of MATH-500 and
 #   MBPP+.
-# - RQ4: RL-Zero-Code on the code tasks and RL-Zero-Math on MATH-500, each in its own template
-#   with the raw task text (raw_chat, D-064), native only.
-# The run name stays `core`: this file extends D-059's core.yaml with the same seed, k, budget,
-# decoders and tasks, so any of its shards already on Drive are kept (D-062).
-# configs/queue.yaml splits it into groups: Olmo native first (5 stages), Tulu native, RL-Zero,
-# and the deployed decoder (without Think-SFT) after the RL trajectory and the decoding sweep. Prompts: HumanEval+ 161, MBPP+ 375, MATH-500 497, NoveltyBench curated
-# 100 (few-shot exemplars removed, D-036). max_new_tokens null: up to max_model_len (D-045).
+# - RQ4: RL-Zero (Olmo 3 and 3.1, Code on the code tasks and Math on MATH-500), each in its own
+#   template with the raw task text (raw_chat, D-064), native only. RL-Zero-Mix is blocked: its
+#   architecture is not supported by the pinned transformers (D-072).
+# The run name stays `core` (D-062). Shards written under another budget fail the fingerprint
+# check instead of mixing (D-072).
+# configs/queue.yaml splits it by platform (D-072): Olmo native on Colab first, Tulu native and
+# RL-Zero on Modal, Tulu deployed on Modal if it fits under the cap, Olmo deployed on Colab.
+# Prompts: HumanEval+ 161, MBPP+ 375, MATH-500 497, NoveltyBench curated 100 (few-shot exemplars
+# removed, D-036).
 name: core
 backend: vllm
 seed: 20261130
 k: 16
-max_new_tokens: null
-max_model_len: 4096
+max_new_tokens: null  # per task below: 2048, MATH-500 4096 (D-072)
+max_model_len: 6144  # longest input (base few-shot MATH-500, 1681) + 4096 (D-072)
 shard_size: 50
 entropy_topk: 20
 entropy_threshold: 1.0
 decoders: [native, deployed]
 models:
   - {lineage: olmo3_7b_instruct, stage: base}
-  - {lineage: olmo3_7b_instruct, stage: sft_think_warmstart, decoders: [native],
-     max_new_tokens: {humanevalplus: 2048, mbppplus: 2048, math500: 4096, noveltybench: 2048},
-     max_model_len: 5120, min_gpu_memory_gb: 32}
+  - {lineage: olmo3_7b_instruct, stage: sft_think_warmstart, min_gpu_memory_gb: 32}
   - {lineage: olmo3_7b_instruct, stage: sft}
   - {lineage: olmo3_7b_instruct, stage: dpo}
   - {lineage: olmo3_7b_instruct, stage: rlvr}
@@ -39,9 +39,11 @@ models:
   - {lineage: tulu3_8b, stage: rlvr}
   - {lineage: olmo3_7b_rlzero, stage: rlzero_code, decoders: [native], tasks: [humanevalplus, mbppplus]}
   - {lineage: olmo3_7b_rlzero, stage: rlzero_math, decoders: [native], tasks: [math500]}
+  - {lineage: olmo31_7b_rlzero, stage: rlzero_code, decoders: [native], tasks: [humanevalplus, mbppplus]}
+  - {lineage: olmo31_7b_rlzero, stage: rlzero_math, decoders: [native], tasks: [math500]}
 tasks:
-  - {task: humanevalplus}
-  - {task: mbppplus}
-  - {task: math500}
-  - {task: noveltybench, split: curated}
+  - {task: humanevalplus, max_new_tokens: 2048}
+  - {task: mbppplus, max_new_tokens: 2048}
+  - {task: math500, max_new_tokens: 4096}
+  - {task: noveltybench, split: curated, max_new_tokens: 2048}
 vllm: {gpu_memory_utilization: 0.90, enforce_eager: false}

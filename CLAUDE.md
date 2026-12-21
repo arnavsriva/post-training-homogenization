@@ -45,10 +45,10 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 
 - Olmo 3 7B Instruct: `allenai/Olmo-3-1025-7B` -> `Olmo-3-7B-Think-SFT` (warm start, D-029) ->
   `Olmo-3-7B-Instruct-SFT` -> `-DPO` -> `Olmo-3-7B-Instruct`. Think-SFT reasons
-  (`reasoning_chat`, D-070): native only, 4096 new tokens on MATH-500 and 2048 elsewhere,
-  `max_model_len` 5120, A100 only (`min_gpu_memory_gb`), graded after `</think>`.
-- RL-Zero: `allenai/Olmo-3-7B-RL-Zero-Code`, `-Math`. Optional: Olmo 3.1 RL-Zero Code/Math,
-  RL-Zero-Mix.
+  (`reasoning_chat`, D-070): native and deployed, A100 only (`min_gpu_memory_gb`), graded
+  after `</think>`.
+- RL-Zero: `allenai/Olmo-3-7B-RL-Zero-Code`, `-Math`, and Olmo 3.1 RL-Zero Code/Math (all run,
+  D-072). RL-Zero-Mix is blocked: transformers 5.22.2 does not know its architecture.
 - Tulu 3 8B: `meta-llama/Llama-3.1-8B` (gated) -> `allenai/Llama-3.1-Tulu-3-8B-SFT` -> `-DPO` ->
   `Llama-3.1-Tulu-3-8B`.
 - Optional, budget permitting: the rest of the Think chain, `-Think-DPO` -> `Olmo-3-7B-Think`
@@ -82,8 +82,8 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   not an extraction failure). Base few-shot text is cut at its first stop sequence before
   grading. `scripts/status.py --config X.yaml` flags cells above 5% truncation and queues
   reruns of only the truncated prompts at 4096 new tokens to `<output_root>/reruns/<run>/`;
-  `summarize_verdicts.py --rerun-dir` reports pass@k both ways. The reruns' max_model_len above
-  4096 awaits the author's OK.
+  `summarize_verdicts.py --rerun-dir` reports pass@k both ways. Every stage runs at
+  `max_model_len` 6144, which fits such a rerun (D-072).
 - Diversity metrics (D-046 to D-053): `python -m homog.metrics --config X.yaml [--model]
   [--task] [--decoding] [--limit N] [--device auto] [--recompute] [--dry-run]`. It reads
   generations and verdicts (verify first) and writes one record per prompt to
@@ -96,41 +96,64 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   - Strategy thresholds are PROVISIONAL until the annotation study:
     `scripts/make_annotation_set.py` and `scripts/score_annotations.py` (Q-013).
 - Prompts: one `Prompt(id, task, text, metadata)` type; dataset order and ids (D-040).
-- Colab (D-055): `notebooks/run_colab.ipynb` drives a job queue on Drive
+- Colab (D-055, D-074): `notebooks/run_colab.ipynb` drives a job queue on Drive
   (`<output_root>/queue/jobs_{todo,done,failed}.yaml`): one generate, verify and metrics job
-  per model, run by `python -m homog.jobs run --resource gpu|cpu`. Run all resumes after a
-  disconnect with no cell edits. T4s are refused (D-058). `notebooks/cpu_stage.ipynb` runs the
-  CPU jobs on a CPU runtime. A task can override `max_new_tokens` (D-056).
+  per model, run by `python -m homog.jobs run --resource gpu|cpu [--platform colab|modal]`.
+  Run all resumes after a disconnect with no cell edits. T4s are refused (D-058).
+  `notebooks/cpu_stage.ipynb` runs the CPU jobs on a CPU runtime. A task can override
+  `max_new_tokens` (D-056).
+  - Jobs are claimed with `O_EXCL` claim files in `queue/claims/` (heartbeat 3 min, stale
+    after 20 min; `unlock JOB` breaks one). A job is done only once its manifests are
+    complete. An A100 takes A100-only jobs first, then the largest; an L4 the smallest.
+  - A second user sets only `DRIVE_ROOT` and their own Colab secrets. `python -m
+    homog.jobs.preflight` checks the GPU, Drive writes and Llama 3.1 access before any claim.
+    `RUNBOOK.md` is the procedure for them.
 - Pilot (D-057): `configs/experiments/pilot.yaml` (Instruct-SFT vs Instruct, 40 prompts per
   task); results in OBSERVATIONS 2026-12-20. `scripts/pilot_report.py --config X` prints a
   run's results with CIs and projects the units of the `--project` experiments on L4 and A100
   from that run's throughput and lengths.
-- Experiment set (D-062, adopted 2026-12-20; supersedes D-059's sizes and D-061's grid).
-  Configs in `configs/experiments/`:
-  - `main` (run name `core`): Olmo base, Think-SFT (native only), SFT, DPO and final; Tulu
-    base, SFT, DPO and final; RL-Zero-Code on the code tasks and RL-Zero-Math on MATH-500; all
-    prompts; native and deployed.
+- Experiment set (D-062, D-072: the full scope). Configs in `configs/experiments/`:
+  - `main` (run name `core`): Olmo base, Think-SFT, SFT, DPO and final; Tulu base, SFT, DPO and
+    final; RL-Zero Code (Olmo 3 and 3.1) on the code tasks and Math on MATH-500; all prompts;
+    native and deployed (RL-Zero native only).
+  - Equal budgets for every stage (D-072): 2048 new tokens on code and NoveltyBench, 4096 on
+    MATH-500, `max_model_len` 6144.
   - `rl_trajectory`: DPO (step 0), `step_250/150/400/050/300/200` (D-065) and final; native;
     150 prompts per task.
   - `decoding_sweep`: Olmo final, SFT, DPO and base at T 0.6, 0.8, 1.0 and 1.2, plus min-p 0.1
     at T 1.5; the same 150.
   - `think` (optional): Think-DPO and Think (Think-SFT's samples are core's).
-- `configs/queue.yaml` orders them (`seed --plan`; D-069):
-  1. Olmo core native (5 stages);
-  2. Tulu core native;
-  3. RL-Zero;
-  4. RL trajectory;
-  5. decoding sweep;
-  6. core deployed (no Think-SFT);
-  7. Think chain.
-
-  Cut from the end if the projection exceeds the budget.
+- `configs/queue.yaml` orders them by platform (`seed --plan --prune`; D-072):
+  - **Modal** ($100 cap): Tulu core native, RL-Zero, RL trajectory, decoding sweep, then Tulu
+    deployed if it fits under the cap.
+  - **Colab Pro+** (600 units): Olmo core native (5 stages), Olmo deployed, the Think chain,
+    then any job Modal handed over.
+  - The trajectory's DPO and final points and the sweep's T 1.0 cells are pending-copy jobs,
+    filled from Colab's Olmo core. No Colab job depends on a Modal job.
+- Modal (D-075): `modal_app.py` runs each Modal job in its own container (H100, fallback
+  A100-80GB) with the image pinned like Colab (Python 3.12, `requirements-colab.txt`). It uses
+  the Volumes `homog-outputs` (the Drive layout) and `homog-models` (the HF cache) and the
+  secret `huggingface-secret`. Every call is metered on the Volume (`modal/ledger/`), and a job
+  is admitted only if every allowance still fits under the cap; rejected or failing jobs go
+  to Colab.
+  - `modal run modal_app.py::plan` (spends nothing), `::check` (pins, token, Llama access),
+    `::test` (Tulu SFT, 5 prompts, into `modal_test/`), `modal deploy modal_app.py` then
+    `::launch` (refused unless `check` passes).
+  - The modal CLI lives in its own environment (`requirements-modal.txt`, `$HOMOG_MODAL_BIN`).
+- Results in three copies (D-076): the Modal Volume (the complete set; never overwritten or
+  deleted by a script), Drive (working copy), and the laptop (`results/<run>/`,
+  `backups/`).
+  - `scripts/sync_results.py --modal-to-drive | --drive-to-modal`, `pull_results.py`,
+    `check_copies.py` and `snapshot.py`. The Colab notebook pushes to Modal at the end of
+    every session.
+  - Records carry `platform` and `gpu_name` (D-073).
 - Model entries can restrict decoders (`decoders:`, D-060) and tasks (`tasks:`, D-064).
 - Samples already drawn by another run are copied by a CPU job (`reuse:`, D-063).
 - RL-Zero uses `raw_chat`: the raw task text in its own template, graded after the last
   `</think>` (D-064). Think-SFT and the Think chain use `reasoning_chat`: the chat
   instruction with no assistant prefix or stops, graded after `</think>` (D-070). A model
-  entry can set its own `max_new_tokens` per task, `max_model_len` and `min_gpu_memory_gb`.
+  entry can set its own `max_new_tokens` per task, `max_model_len` and `min_gpu_memory_gb`;
+  since D-072 only `min_gpu_memory_gb` is used (budgets are equal across stages).
 - Diversity in reasoning cells (D-070): answer-level metrics read the text after `</think>`;
   `token_entropy` and the appendix `full_*` metrics read the whole output.
 - Verification, copies, checks and metrics run on a CPU runtime, not in the GPU session
@@ -138,9 +161,11 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 - Sanity checks (D-066): `python -m homog.checks` after each model's verify, against the card
   numbers in `configs/checks.yaml`. Exit 3 stops the lineage in `queue/stops.yaml`;
   `python -m homog.jobs unstop LINEAGE` releases it.
-- Budget (D-067): `scripts/status.py [--plan configs/queue.yaml] [--used U]` prints jobs done
-  and pending, units used, the projection for what is left (the pilot prior in
-  `compute.yaml` until measured), and a loud warning past `budget_units`.
+- Budget (D-067, D-075): `scripts/status.py [--plan configs/queue.yaml] [--used U]
+  [--modal-live]` prints jobs per platform (done, pending, pending-copy, claimed), Colab units
+  used and projected with GPU hours and a finish date, Modal dollars spent, committed and
+  projected, and loud warnings: past `budget_units`, the Modal cap, failed Modal jobs, or the
+  Modal share unfinished 36 h after launch.
 - The whole queue runs on CPU with the tiny model: `python -m homog.jobs smoke --plan
   configs/queue.yaml --limit 2` (D-068).
 - RQ1 (D-071): `python scripts/rq1_report.py --config configs/experiments/main.yaml
@@ -150,13 +175,14 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 
 ## Compute constraints (hard)
 
-- All GPU work on Google Colab Pro, single GPU (usually L4 24 GB, sometimes A100 40 GB),
-  about 100 compute units per month. Modal is emergency-only.
+- GPU work on two platforms (D-072): Colab Pro+ (single GPU, L4 24 GB or A100 40 GB, 600
+  compute units) and Modal (H100, fallback A100-80GB, hard cap $100). Each lineage stays on one
+  platform, except the RL trajectory and the decoding sweep.
 - Colab sessions die without warning: every job is resumable and idempotent, writes incremental
   shards to Google Drive, and skips finished work on restart.
 - Local development machine has no GPU. Everything has a CPU path tested with
   `Qwen/Qwen2.5-0.5B-Instruct` through the transformers fallback backend.
-- 7-8B models in bf16 on vLLM, `max_model_len` 4096, one model loaded at a time.
+- 7-8B models in bf16 on vLLM, `max_model_len` 6144 (D-072), one model loaded at a time.
   **Never quantize**: it changes the sampling distribution we measure.
 
 ## Working rules
@@ -206,14 +232,17 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 ```
 configs/      models.yaml, datasets.yaml, decoding.yaml, prompts.yaml, compute.yaml,
               verify.yaml, metrics.yaml, checks.yaml, queue.yaml, experiments/*.yaml
-src/homog/    models/ generate/ tasks/ verify/ metrics/ checks/ analysis/ jobs/
+src/homog/    models/ generate/ tasks/ verify/ metrics/ checks/ analysis/ jobs/ modal_share/
+              sync/
 scripts/      CLIs: verify_hub, generate (= python -m homog.generate), preview_inputs,
               summarize_run, verify (= python -m homog.verify), summarize_verdicts, status,
               metrics (= python -m homog.metrics), summarize_metrics, make_annotation_set,
               score_annotations, calibrate_strategy_thresholds, jobs (= python -m homog.jobs),
-              pilot_report, rq1_report
+              pilot_report, rq1_report, sync_results, pull_results, check_copies, snapshot
+modal_app.py  the Modal share (D-075); RUNBOOK.md: the Colab procedure for a second user
 notebooks/    Colab runners: run_colab (driver), cpu_stage; older per-stage runners
 tests/        offline pytest suite
 paper/        related_work.md, drafts
-outputs/      local scratch (gitignored); real shards live on Drive
+outputs/      local scratch (gitignored); real shards live on the Modal Volume and Drive
+results/      local copies of runs; backups/: snapshot zips (both gitignored)
 ```

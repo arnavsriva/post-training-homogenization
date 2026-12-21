@@ -1,5 +1,5 @@
 """The job queue on Drive and its runner (D-055): seeding, transitions, failures, kill/resume,
-leases and the GPU policy. The stage subprocesses are replaced by a fake executor."""
+claims (D-074) and the GPU policy. The stage subprocesses are replaced by a fake executor."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from homog.jobs import claims
 from homog.jobs.cli import main as jobs_main
 from homog.jobs.gpu import GpuInfo, large_model_check, parse_gpu_line
-from homog.jobs.lease import Lease, hold_lease, lease_path, read_lease
 from homog.jobs.plan import experiment_jobs, plan_jobs
 from homog.jobs.queue import (
     DONE_FILE,
@@ -31,9 +31,17 @@ from homog.jobs.runner import (
     RunnerOptions,
     job_command,
     run_logged,
-    run_queue,
     select_jobs,
 )
+from homog.jobs.runner import run_queue as _run_queue
+
+
+def run_queue(*args, **kw):
+    """The runner with the output check stubbed: the fake executor writes no manifests (the
+    check itself is tested in tests/test_platforms.py)."""
+    kw.setdefault("check_outputs", lambda job: [])
+    return _run_queue(*args, **kw)
+
 
 REPO = Path(__file__).resolve().parents[1]
 L4 = GpuInfo("NVIDIA L4", 23034, 8.9)
@@ -62,7 +70,8 @@ class FakeExecutor:
         model = cmd[cmd.index("--model") + 1]
         self.calls.append((kind, model))
         assert env["HOMOG_OUTPUT_ROOT"] and Path(cwd) == REPO
-        assert read_lease(lease_path(log_path.parents[2], f"pilot/{kind}/{model}")) is not None
+        held = claims.current_claim(log_path.parents[2], f"pilot/{kind}/{model}")
+        assert held is not None and not held.released
         if self.crash == f"{kind}:{model}":
             raise KeyboardInterrupt  # the session dies (or the user stops the cell)
         queue = self.codes.get((kind, model), [0])
@@ -94,20 +103,26 @@ def test_experiment_jobs_one_per_stage_and_model():
     assert smoke[0].resource == "cpu" and not smoke[0].large_model  # transformers on CPU
 
 
-def test_the_queue_plan_follows_d062_and_d069():
+def test_the_queue_plan_follows_d072():
     jobs = plan_jobs(REPO / "configs/queue.yaml", REPO)
     gen = [j for j in jobs if j.kind == "generate"]
     groups = list(dict.fromkeys(j.group for j in gen))
-    # D-069: RQ1's chains (Olmo's 5 stages, Tulu), RL-Zero, then the contributions
+    # D-072: the full scope, in the author's order, split over the two platforms
     assert groups == ["olmo_core_native", "tulu_core_native", "rlzero", "rl_trajectory",
-                      "decoding_sweep", "core_deployed", "think"]  # fmt: skip
+                      "decoding_sweep", "tulu_deployed", "olmo_deployed", "think"]  # fmt: skip
+    platform = {g: {j.platform for j in gen if j.group == g and not j.reuse_only} for g in groups}
+    assert platform == {"olmo_core_native": {"colab"}, "tulu_core_native": {"modal"},
+                        "rlzero": {"modal"}, "rl_trajectory": {"modal"},
+                        "decoding_sweep": {"modal"}, "tulu_deployed": {"modal"},
+                        "olmo_deployed": {"colab"}, "think": {"colab"}}  # fmt: skip
     olmo = [j.model.split("/")[1] for j in gen if j.group == "olmo_core_native"]
     assert olmo == ["base", "sft_think_warmstart", "sft", "dpo", "rlvr"]
+    deployed = [j.model.split("/")[1] for j in gen if j.group == "olmo_deployed"]
+    assert deployed == olmo  # the full grid: Think-SFT too
     think = {j.model for j in gen if j.group == "think"}
     assert think == {"olmo3_7b_think/dpo", "olmo3_7b_think/rlvr"}  # Think-SFT is core's
     ids = [j.id for j in jobs]
     assert len(ids) == len(set(ids))
-    # contributions right after the Olmo core they copy from; the six branches farthest-first
     traj = [j.model.split("/")[1] for j in gen if j.group == "rl_trajectory" and not j.reuse_only]
     assert traj == ["step_250", "step_150", "step_400", "step_050", "step_300", "step_200"]
     copies = {j.id: j for j in gen if j.reuse_only}
@@ -117,8 +132,8 @@ def test_the_queue_plan_follows_d062_and_d069():
         *(f"decoding_sweep/generate/olmo3_7b_instruct/{m}@native"
           for m in ("base", "sft", "dpo", "rlvr")),
     }  # fmt: skip
-    for j in copies.values():
-        assert j.resource == "cpu" and not j.large_model
+    for j in copies.values():  # pending-copy: CPU jobs after the Colab core's native shards
+        assert j.resource == "cpu" and not j.large_model and j.platform == "any"
         stage = j.model.split("/")[1]
         assert j.after == (f"core/generate/olmo3_7b_instruct/{stage}@native",)
     sweep = [j for j in gen if j.group == "decoding_sweep" and not j.reuse_only]
@@ -127,18 +142,38 @@ def test_the_queue_plan_follows_d062_and_d069():
     a100 = {j.model for j in gen if j.min_gpu_memory_gb}  # long reasoning outputs (D-070)
     assert a100 == {"olmo3_7b_instruct/sft_think_warmstart", "olmo3_7b_think/dpo",
                     "olmo3_7b_think/rlvr"}  # fmt: skip
-    # every generated job is checked after its verification; copies are not checked again
+    # nothing on Colab waits for Modal
+    by_id = {j.id: j for j in jobs}
+    for j in gen:
+        if j.platform == "colab":
+            assert all(by_id[d].platform != "modal" for d in j.after)
     checks = {j.id: j for j in jobs if j.kind == "check"}
     assert len(checks) == len(gen) - len(copies)
     for c in checks.values():
         assert c.after == (c.id.replace("/check/", "/verify/"),)
-    # RL-Zero runs native only, on its own domain's tasks
-    rz = [j for j in gen if j.group == "rlzero"]
-    assert [j.model for j in rz] == ["olmo3_7b_rlzero/rlzero_code", "olmo3_7b_rlzero/rlzero_math"]
-    assert not any(j.model.startswith("olmo3_7b_rlzero") for j in gen if j.group == "core_deployed")
-    assert all(j.decoders == ("deployed",) for j in gen if j.group == "core_deployed")
+    # RL-Zero: every planned variant that runs on the pinned stack (Mix does not, D-072),
+    # native only, each on its own domain's tasks
+    rz = [j.model for j in gen if j.group == "rlzero"]
+    assert rz == ["olmo3_7b_rlzero/rlzero_code", "olmo3_7b_rlzero/rlzero_math",
+                  "olmo31_7b_rlzero/rlzero_code", "olmo31_7b_rlzero/rlzero_math"]  # fmt: skip
+    assert all(j.decoders == ("deployed",) for j in gen if j.group.endswith("_deployed"))
     for gone in ("core", "rq3", "rq5", "replication"):  # replaced by D-062
         assert not (REPO / f"configs/experiments/{gone}.yaml").exists()
+
+
+def test_every_stage_has_the_same_budgets_and_context():
+    from homog.generate.config import load_experiment
+
+    for name in ("main", "rl_trajectory", "decoding_sweep", "think"):
+        c = load_experiment(REPO / f"configs/experiments/{name}.yaml")
+        assert c.max_model_len == 6144 and c.max_new_tokens is None
+        assert {t.task: t.max_new_tokens for t in c.tasks} == {
+            "humanevalplus": 2048,
+            "mbppplus": 2048,
+            "math500": 4096,
+            "noveltybench": 2048,
+        }
+        assert all(not r.max_new_tokens and r.max_model_len is None for r in c.models)
 
 
 def test_a_plan_refuses_a_cell_queued_twice(tmp_path):
@@ -349,57 +384,81 @@ def test_killed_session_resumes_the_same_job(tmp_path):
     assert (
         state.todo[0].id == "pilot/generate/olmo3_7b_instruct/rlvr" and state.todo[0].attempts == 0
     )
-    assert not list((q.dir / "leases").glob("*.json"))  # released on the way out
+    held = claims.current_claim(q.dir, "pilot/generate/olmo3_7b_instruct/rlvr")
+    assert held is not None and held.released  # released on the way out
     fresh = FakeExecutor()
     run_queue(q, _opts(tmp_path), L4, execute=fresh, say=lambda s: None)
     assert fresh.calls == [("generate", "olmo3_7b_instruct/rlvr")]
 
 
-def _plant_lease(q: JobQueue, job_id: str, host: str, age_s: float, pid: int = 1) -> None:
+def _plant_claim(q: JobQueue, job_id: str, host: str, age_s: float, pid: int = 1) -> None:
+    """Another session's claim, as the next generation of the job's claim history."""
     beat = (datetime.now(UTC) - timedelta(seconds=age_s)).isoformat(timespec="seconds")
-    path = lease_path(q.dir, job_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(Lease(job_id, host, pid, beat, beat).__dict__))
+    d = claims.claim_dir(q.dir, job_id)
+    d.mkdir(parents=True, exist_ok=True)
+    cur = claims.current_claim(q.dir, job_id)
+    gen = cur.generation + 1 if cur else 1
+    claim = claims.Claim(job_id, gen, f"{host}:{pid}:x", host, pid, "NVIDIA L4", beat, beat)
+    (d / f"{gen:06d}.json").write_text(json.dumps(claim.__dict__))
 
 
-def test_leases(tmp_path):
+def test_claims(tmp_path):
     q = JobQueue(tmp_path)
     q.seed(_jobs())
     sft, rlvr = "pilot/generate/olmo3_7b_instruct/sft", "pilot/generate/olmo3_7b_instruct/rlvr"
-    _plant_lease(q, sft, "other-vm", age_s=30)  # a live session elsewhere holds sft
+    _plant_claim(q, sft, "other-vm", age_s=30)  # a live session elsewhere holds sft
     fake = FakeExecutor()
     waits: list[float] = []
     summary = run_queue(q, _opts(tmp_path, wait_s=2.0), L4, execute=fake, sleep=waits.append,
                         say=lambda s: None)  # fmt: skip
     assert fake.calls == [("generate", "olmo3_7b_instruct/rlvr")]  # skipped sft, ran the next one
-    assert waits == [1.0, 1.0] and "leased by other sessions" in summary.stop_reason
-    _plant_lease(q, sft, "other-vm", age_s=3600)  # that session died an hour ago
+    assert waits == [1.0, 1.0] and "claimed by other sessions" in summary.stop_reason
+    _plant_claim(q, sft, "other-vm", age_s=21 * 60)  # no heartbeat for 21 min: stale
     run_queue(q, _opts(tmp_path), L4, execute=fake, say=lambda s: None)
     assert fake.calls[-1] == ("generate", "olmo3_7b_instruct/sft")
     assert q.load().done_ids() >= {sft, rlvr}
 
 
-def test_same_host_lease_is_live_only_while_its_process_runs(tmp_path):
+def test_same_host_claim_is_live_only_while_its_process_runs(tmp_path):
     q = JobQueue(tmp_path)
     q.seed(_jobs())
     sft = "pilot/generate/olmo3_7b_instruct/sft"
-    _plant_lease(q, sft, "me", age_s=0, pid=os.getpid())  # alive: skipped
+    _plant_claim(q, sft, "me", age_s=0, pid=os.getpid())  # alive: skipped
     fake = FakeExecutor()
     run_queue(q, _opts(tmp_path, max_jobs=1), L4, execute=fake, say=lambda s: None)
     assert fake.calls == [("generate", "olmo3_7b_instruct/rlvr")]
-    _plant_lease(q, sft, "me", age_s=0, pid=2**22 + 12345)  # no such process: taken at once
+    _plant_claim(q, sft, "me", age_s=0, pid=2**22 + 12345)  # no such process: taken at once
     run_queue(q, _opts(tmp_path, max_jobs=1), L4, execute=fake, say=lambda s: None)
     assert fake.calls[-1] == ("generate", "olmo3_7b_instruct/sft")
 
 
-def test_hold_lease_heartbeats_and_releases(tmp_path):
-    with hold_lease(tmp_path, "a/b", "me", heartbeat_s=0.05) as lease:
-        first = read_lease(lease_path(tmp_path, "a/b"))
-        assert first is not None and first.pid == os.getpid() and lease.host == "me"
-        import time
+def test_hold_claim_heartbeats_releases_and_detects_a_takeover(tmp_path):
+    import time
 
+    c = claims.try_claim(tmp_path, "a/b", "s1", "me", "NVIDIA L4")
+    assert c is not None and c.generation == 1
+    assert claims.try_claim(tmp_path, "a/b", "s2", "me", None) is None  # live: same host, our pid
+    with claims.hold_claim(tmp_path, c, heartbeat_s=0.05) as lost:
+        first = claims.current_claim(tmp_path, "a/b")
         time.sleep(0.3)
-    assert not lease_path(tmp_path, "a/b").exists()
+        later = claims.current_claim(tmp_path, "a/b")
+        assert first and later and later.heartbeat >= first.heartbeat and not lost.is_set()
+    done = claims.current_claim(tmp_path, "a/b")
+    assert done is not None and done.released  # free again, history kept
+    c2 = claims.try_claim(tmp_path, "a/b", "s2", "other", None)
+    assert c2 is not None and c2.generation == 2
+    # another session takes the job over (c2 presumed dead): c2's heartbeat notices
+    stolen = []
+    _plant = claims.Claim("a/b", 3, "s3", "vm3", 1, None, c2.claimed, c2.claimed)
+    (claims.claim_dir(tmp_path, "a/b") / "000003.json").write_text(json.dumps(_plant.__dict__))
+    beat = claims.hold_claim(tmp_path, c2, heartbeat_s=0.05, on_lost=lambda: stolen.append(1))
+    with beat as lost:
+        time.sleep(0.3)
+        assert lost.is_set() and stolen == [1]
+    assert claims.current_claim(tmp_path, "a/b").session == "s3"  # the loser did not release it
+    # unlock frees a live claim with a newer, released generation
+    assert claims.break_claim(tmp_path, "a/b", "me").session == "s3"
+    assert claims.current_claim(tmp_path, "a/b").released
 
 
 def test_gpu_policy():

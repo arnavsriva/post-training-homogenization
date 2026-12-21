@@ -16,3 +16,12 @@ data/
 # Secrets
 .env
 *.token
+
+# Results never go into Git (D-076): local copies, backups, any Drive mirror, the Modal CLI env
+results/
+backups/
+*.zip.sha256
+GoogleDrive-*/
+CloudStorage/
+.modal-cli/
+.modal.toml

@@ -4,6 +4,115 @@ Results and surprises, dated. The first study results are the pilot's (2026-12-2
 entries are from Hub metadata, the literature check and pipeline smoke runs. Anything not
 checked first-hand is marked UNVERIFIED.
 
+## 2026-12-21: Full scope on two platforms; the Modal test job (D-072 to D-076)
+
+- **Inputs at the equal budgets** (`scripts/preview_inputs.py`, every checkpoint and format of
+  the four experiment configs). The longest input is Tulu base few-shot MATH-500, at 1681
+  tokens. `max_model_len` 6144 therefore leaves the full 4096-token MATH-500 budget for
+  every prompt.
+- **RL-Zero-Mix cannot run on the pinned stack.** Its `config.json` declares
+  `Olmo2RetrofitForCausalLM` (model type `olmo2-retrofit`, written by transformers
+  4.54.0.dev0). transformers 5.22.2 does not recognize it, so preview_inputs fails. It is out
+  (D-072). The four other RL-Zero checkpoints render.
+- **Olmo 3.1 RL-Zero Code's template** asks for the solution "in form ```\npython\nCODE\n```",
+  with `python` on its own line inside the fence. If the model copies that literally, the
+  extracted block starts with a bare `python` line and fails with a NameError. Check the
+  first shards; the fix is to grading only (`--recompute` on CPU).
+- **The plan**: `configs/queue.yaml`, 154 jobs:
+  - GPU: 22 on Modal and 12 on Colab;
+  - CPU: 6 pending-copy jobs (filled from Colab's Olmo core), 40 verify, 40 metrics and 34
+    check jobs;
+  - no Colab job depends on a Modal job.
+  Re-seeding with `--prune` on a fresh root added 154 jobs; a second seed added 0.
+- **Projection, Colab Pro+** (status.py, pilot prior, nothing measured on the new budgets).
+
+  | Group | A100 40GB units | L4 units |
+  |---|---|---|
+  | `olmo_core_native` | 23.4-81.8 | 20.3-105.5 |
+  | `olmo_deployed` | 23.4-81.8 | 20.3-105.5 |
+  | `think` | 19.6-85.2 | 19.6-85.2 (on an A100) |
+  | **Total** (of 600) | **66.4-248.9** | **60.3-296.1** |
+
+  - GPU hours: 12.3-46.1 on an A100 40GB, or 19.6-105.1 on an L4 (the Think-SFT and Think
+    chain cells are priced on an A100 in both columns).
+  - status.py prints a finish date once Colab has logged a day's pace. One A100 session at
+    about 20 GPU hours a day would take 0.6-2.3 days.
+- **Projection, Modal** (H100 throughput scaled from the A100 prior by spec ratios, so
+  UNVERIFIED until the test job measures it).
+  - 22 jobs: $24.99-99.01 and 5.3-20.9 H100 GPU hours, against $97 (the $100 cap less the $3
+    reserve).
+  - Per job, high end: Tulu stages $4.13 (0.87 h) each, per decoder; RL-Zero Math $10.76
+    (2.27 h); RL-Zero Code $5.92 (1.25 h); trajectory steps $1.62 (0.34 h); sweep cells $5.73
+    (1.21 h).
+  - Simulated wall-clock under the admission rule (D-075; parallel containers, start-up and
+    downloads not counted): 0.8 h at the low projection and 5.2 h at the high one. At the
+    high projection `tulu3_8b/rlvr@deployed` does not fit and goes to Colab.
+- **The Modal test job** (`modal run modal_app.py::test`, 2026-12-21 05:49-05:54 UTC): Tulu
+  3 SFT, native, `--limit 5` (5 prompts x 16 samples per task, 320 samples), into
+  `/modal_test/` on the Volume `homog-outputs`.
+  - **Environment in the job image**: Python 3.12.10, vLLM 0.34.0, torch 2.14.0,
+    transformers 5.22.2, numpy 2.3.5, protobuf 7.37.0, huggingface_hub 2.5.0, pydantic
+    2.14.4. These are the Colab pins (D-054, D-072). `HF_TOKEN` comes from the secret.
+  - **GPU**: NVIDIA H100 80GB HBM3; 1 attempt, done with complete manifests.
+  - **Metered**: 247.1 GPU-s, 988 core-s and 7906 GiB-s (memory at the 32 GiB reservation;
+    the cgroup peak read failed), $0.325. The projection was $0.26-0.30 and the allowance
+    $0.45.
+  - **Billed** (`modal billing report`, the closed 05:00 UTC hour, read at 06:11 UTC):
+    - $0.369 for the test app;
+    - $0.006 for a first attempt that crash-looped at container start. It read
+      `configs/modal.yaml` beside `/root/modal_app.py`, where the file does not exist; it now
+      reads `/repo/configs` in containers;
+    - under $0.001 for each CPU call (plan, check, inventory, pack);
+    - $0.376 in all today.
+    The bill is $0.044 above the meter, mostly the GPU container's start before the job's
+    clock (about 33 s of H100). That is about $1 over the share's 22 jobs, within D-075's $3
+    reserve.
+  - **Time**: model load 195.8 s, the first download of the 16 GB checkpoint into
+    `homog-models` plus vLLM start-up; generation 21.9 s for 68,152 output tokens
+    (**3,108 tokens/s**). By task: HumanEval+ 2,424, MBPP+ 2,400, MATH-500 3,421 and
+    NoveltyBench 3,391 tokens/s.
+  - **The throughput is biased low**: each task ran 80 sequences in one batch, where a full
+    shard runs 800. Short code answers finish early and leave the batch mostly empty. The
+    Modal projection now includes this measurement and rose from $25-99 (prior) to about
+    $46-145 (sum of the plan's rows). The admission therefore starts 7 jobs at once (Tulu
+    native x4, RL-Zero Code x2, Olmo 3 RL-Zero Math) and holds the rest until budget is
+    released. Each full shard written during the share replaces the estimate with a
+    full-batch measurement.
+  - **Records**: schema 3, `platform: modal`, `gpu_name`, resolved SHA f2a0b46b0cfd. Manifests
+    record max_new_tokens 2048 (code, NoveltyBench) and 4096 (MATH-500), and max_model_len
+    6144. All 320 samples stopped on EOS; none were truncated.
+  - **Verification on CPU** (5 prompts; not a result): HumanEval+ 58/80 pass, MATH-500 38/80,
+    MBPP+ 17/80. The sanity check warned only, and with 5 prompts it cannot stop a lineage.
+  - **MBPP+ extraction failures, 21/80 `missing_entry_point`**: the model renamed the
+    function from the assert in the prompt. Some renames change only the case
+    (`differ_At_One_Bit_Pos`, `find_Rotations`, `remove_Occ`); others are new names
+    (`count_rotations`, `remove_first_last_occurrence`, ...). The prompt is EvalPlus's own
+    instruction, which shows the assert with the expected name, and EvalPlus fails such
+    samples too, so this is model behaviour under the published protocol, not a format bug.
+    It lowers Tulu's MBPP+ pass@k. Watch whether other stages rename as often: that would be
+    a stage effect on instruction following, apart from correctness.
+  - **The three copies**:
+    1. **Volume**: `/modal_test/core/allenai__Llama-3.1-Tulu-3-8B-SFT@f2a0b46b0cfd/<task>/native/`.
+    2. **Drive**: synced with `--modal-to-drive` into a local stand-in
+       (`outputs/DRIVE_STANDIN_not_google_drive/`), because Google Drive for desktop is not
+       installed here; the real Drive leg runs on Colab. Verified and checked there, then
+       pushed up with `--drive-to-modal` (3 verdict units, the check report and
+       `usage.jsonl`; a rerun copied nothing).
+    3. **Laptop**: pulled from the Volume with `modal volume get` into
+       `results/modal_test/core/`.
+    `check_copies.py` reports all 3 copies match: 7 units, 23 files, sha256 checked.
+    `snapshot.py` wrote `backups/modal_test_2026-12-21.zip` and verified it.
+  - **The Modal secret's token is rejected by the Hub.** `modal run modal_app.py::check`
+    (a CPU container, after the test): `hf_token_set: true`, `hf_token_valid: false`, and
+    no access to `meta-llama/Llama-3.1-8B`. The laptop's token has access (preflight,
+    2026-12-21). So the test downloaded Tulu SFT (ungated) anonymously, hence the Hub's
+    "unauthenticated requests" warning in the log, and the Tulu base job would fail on
+    Modal. `::launch` now refuses to start until the check passes. The secret
+    `huggingface-secret` needs a valid token with Llama 3.1 access (the author's action).
+  - `modal volume put` without `--force` refused to replace an existing file ("already
+    exists"), and the file kept its first content. The never-overwrite rule (D-076) rests on
+    this.
+
 ## 2026-12-20: Think-SFT joins RQ1's main chain; projection after reordering (D-069 to D-071; no new results)
 
 - **Inputs** (`scripts/preview_inputs.py` on `main.yaml`'s Think-SFT entry, read by hand; the

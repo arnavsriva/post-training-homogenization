@@ -119,13 +119,15 @@ def test_a_models_budget_and_context_beat_the_task_and_experiment() -> None:
         _config(max_new_tokens={"noveltybench": 2048})
 
 
-def test_main_runs_think_sft_native_with_its_budgets_on_an_a100() -> None:
+def test_main_runs_think_sft_on_both_decoders_with_the_shared_budgets_on_an_a100() -> None:
     from homog.generate.config import load_experiment
 
     main = load_experiment(REPO / "configs" / "experiments" / "main.yaml")
     ref = next(m for m in main.models if m.stage == "sft_think_warmstart")
-    assert main.decoders_for(ref) == ("native",)
-    assert ref.max_new_tokens == BUDGETS and ref.max_model_len == 5120
+    assert main.decoders_for(ref) == ("native", "deployed")  # the full grid (D-072)
+    # the equal budgets of D-072 are the tasks' (D-070's own budgets became everyone's)
+    assert not ref.max_new_tokens and ref.max_model_len is None and main.max_model_len == 6144
+    assert {t.task: t.max_new_tokens for t in main.tasks} == BUDGETS
     assert ref.min_gpu_memory_gb and ref.min_gpu_memory_gb > 24
     assert MODELS.lineages["olmo3_7b_instruct"].stage("sft_think_warmstart").assistant_prefill == ""
 
@@ -225,22 +227,25 @@ def test_a100_only_jobs_are_priced_on_the_a100_in_the_l4_column() -> None:
     assert cost.units("L4", RATES) == cost.units("A100 40GB", RATES) == (10.8, 10.8)
 
 
-def test_queue_order_puts_rq1_first_and_keeps_think_sft_out_of_deployed() -> None:
+def test_queue_order_puts_rq1_first_and_runs_think_sft_deployed_on_colab() -> None:
     plan = load_plan(REPO / "configs" / "queue.yaml")
     assert [g.name for g in plan.groups] == ["olmo_core_native", "tulu_core_native", "rlzero",
-                                             "rl_trajectory", "decoding_sweep", "core_deployed",
-                                             "think"]  # fmt: skip
-    deployed = plan_jobs(REPO / "configs" / "queue.yaml", REPO, groups=["core_deployed"])
-    assert not any("think" in j.model for j in deployed)
+                                             "rl_trajectory", "decoding_sweep", "tulu_deployed",
+                                             "olmo_deployed", "think"]  # fmt: skip
+    deployed = plan_jobs(REPO / "configs" / "queue.yaml", REPO, groups=["olmo_deployed"])
+    think = [j for j in deployed if "think" in j.model and j.kind == "generate"]
+    assert len(think) == 1 and think[0].platform == "colab" and think[0].min_gpu_memory_gb
 
 
-def test_smoke_copy_keeps_a_models_budgets_small() -> None:
+def test_smoke_copy_keeps_the_budgets_small_and_in_proportion() -> None:
     import yaml
 
     exp = yaml.safe_load((REPO / "configs" / "experiments" / "main.yaml").read_text())
     out = smoke_experiment(exp, 48)
-    ref = next(m for m in out["models"] if m.get("stage") == "sft_think_warmstart")
-    assert ref["max_new_tokens"] == {t: 96 for t in BUDGETS}
+    assert out["max_new_tokens"] == 48 and not any("max_new_tokens" in t for t in out["tasks"])
+    exp["models"][1]["max_new_tokens"] = {"math500": 4096}  # a model's own (D-070) stays 2x
+    ref = smoke_experiment(exp, 48)["models"][1]
+    assert ref["max_new_tokens"] == {"math500": 96}
 
 
 # --- RQ1 --------------------------------------------------------------------------------------

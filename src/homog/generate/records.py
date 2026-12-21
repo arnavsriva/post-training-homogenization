@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 
 from homog.generate.entropy import EntropySummary
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3  # 3: platform and gpu_name (D-073)
 
 
 class _Strict(BaseModel):
@@ -86,6 +86,10 @@ class GenerationRecord(_Strict):
     timing: TimingRecord
     backend: str
     library_versions: dict[str, str]
+    # Where the sample was drawn (D-073): colab | modal | local, and the nvidia-smi GPU name
+    # (None: no GPU). Copied samples (D-063) keep their source's values.
+    platform: str | None = None
+    gpu_name: str | None = None
     created_at: str  # UTC, ISO 8601
     # raw_chat only (D-064): grading reads the answer after the last `reasoning_close`; if the
     # input ended inside an open reasoning block, there is no answer until it is closed.

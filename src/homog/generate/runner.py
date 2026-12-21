@@ -49,11 +49,11 @@ from homog.generate.shards import (
 )
 from homog.generate.types import Backend, GenRequest
 from homog.generate.usage import (
-    USAGE_FILE,
     ComputeRates,
     DeviceInfo,
     UsageLog,
     load_compute_rates,
+    usage_path,
 )
 from homog.models.registry import (
     CHAT_TEMPLATE_FORMATS,
@@ -575,6 +575,8 @@ def run_model(
                         timing=timing,
                         backend=backend.name,
                         library_versions=versions,
+                        platform=usage.platform,
+                        gpu_name=usage.device.gpu_name,
                         created_at=now,
                         reasoning_close=e.model_input.reasoning_close,
                         reasoning_open=e.model_input.reasoning_open,
@@ -658,7 +660,7 @@ def run_experiment(
 ) -> list[ModelResult]:
     """Run the listed models (all by default) in order, one loaded at a time."""
     tasks = select_tasks(config, regs, services, opts.tasks)
-    usage = UsageLog(root / USAGE_FILE, services.detect_device(), regs.compute)
+    usage = UsageLog(usage_path(root), services.detect_device(), regs.compute)
     indices = range(len(config.models)) if model_indices is None else model_indices
     return [
         run_model(config, config.models[i], regs, services, root, tasks, opts, usage)

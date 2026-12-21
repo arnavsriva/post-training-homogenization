@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from homog.generate.cli import default_config_dir
 from homog.generate.config import ExperimentConfig, ModelRef, load_experiment, reuse_sources
 from homog.generate.plan import resolve_model
-from homog.jobs.queue import Job, Resource
+from homog.jobs.queue import Job, Platform, Resource
 from homog.models.registry import ModelRegistry, load_model_registry
 
 
@@ -51,6 +51,10 @@ class PlanGroup(_Strict):
     decoders: tuple[str, ...] | None = None  # None: each model's own decoders
     optional: bool = False  # run only if the budget allows (status.py reports it apart)
     note: str = ""
+    platform: Platform = "colab"  # where its GPU jobs run (D-072)
+    # Modal only: launch after the group's predecessors finish, and only if the projected spend
+    # still stays under the cap (D-075)
+    if_under_cap: bool = False
 
 
 class QueuePlan(_Strict):
@@ -61,6 +65,9 @@ class QueuePlan(_Strict):
         names = [g.name for g in self.groups]
         if len(set(names)) != len(names):
             raise ValueError("queue plan group names must be unique")
+        bad = [g.name for g in self.groups if g.if_under_cap and g.platform != "modal"]
+        if bad:
+            raise ValueError(f"groups {bad}: if_under_cap applies to modal groups only")
         return self
 
 
@@ -144,10 +151,12 @@ def _generate_jobs(
         for subset, copies in ((generated, False), (tuple(reuse), True)):
             if not subset:
                 continue
+            resource = "cpu" if copies else generation_resource(config)
             job = Job(
                 id=_job_id(config, "generate", ref, subset),
                 kind="generate",
-                resource="cpu" if copies else generation_resource(config),
+                platform=grp.platform if resource == "gpu" else "any",
+                resource=resource,
                 large_model=spec.kind != "test" and not copies,
                 min_gpu_memory_gb=None if copies else ref.min_gpu_memory_gb,
                 decoders=None if subset == config.decoders_for(ref) else subset,
@@ -182,12 +191,16 @@ def _assemble(gens: list[_Gen]) -> list[Job]:
                                  f"({owner[cell]} and {g.job.id})")  # fmt: skip
             owner[cell] = g.job.id
     generate: list[Job] = []
+    platform_of = {g.job.id: g.job.platform for g in gens}
     for g in gens:
         missing = [c for c in g.sources if c not in owner]
         if missing:
             raise ValueError(f"{g.job.id} copies {[c[1:] for c in missing]} from "
                              f"{missing[0][0].name}, which no group queues")  # fmt: skip
         deps = tuple(dict.fromkeys(owner[c] for c in g.sources))
+        if g.job.platform == "colab" and any(platform_of[d] == "modal" for d in deps):
+            raise ValueError(f"{g.job.id} runs on Colab but waits for a Modal job: nothing in "
+                             "the Colab queue may depend on Modal (D-072)")  # fmt: skip
         generate.append(g.job.model_copy(update={"after": deps}) if deps else g.job)
     checked, metrics = [], []
     for g in generate:

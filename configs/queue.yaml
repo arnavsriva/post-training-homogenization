@@ -1,32 +1,55 @@
-# Run order of the experiment set (D-062, reordered by D-069): paper-critical results first.
-# RQ1's two chains come first (Olmo's 5 stages, then Tulu), then RL-Zero (RQ4), the
-# contributions that reuse the Olmo core (the RL trajectory for RQ3, the decoding sweep for RQ5),
-# the deployed decoder and the optional Think chain.
-#   python -m homog.jobs seed --plan configs/queue.yaml     queue it (todo is put in this order)
-#   python scripts/status.py --plan configs/queue.yaml      jobs, units used, projection, budget
-# Each group's models run in the order listed (or the experiment's order). One generate job per
-# model and group; copies of the core run's native samples are CPU jobs (D-063). Think-SFT's
-# generation needs an A100 (min_gpu_memory_gb, D-070): an L4 session skips it and runs the rest.
+# The full experiment set (D-062 scope, restored by D-072) and where each group runs (D-072).
+# Every stage samples 2048 new tokens (MATH-500: 4096), at max_model_len 6144.
+#   python -m homog.jobs seed --plan configs/queue.yaml --prune   queue it (Drive; todo in order)
+#   python scripts/status.py --plan configs/queue.yaml            both platforms: jobs, spend,
+#                                                                  projection, finish date
+#   modal run modal_app.py::launch                                 the Modal share (configs/modal.yaml)
+#
+# platform: modal -> one Modal container per checkpoint, launched in this order, in parallel,
+#   refused when the projected spend would pass the cap in configs/modal.yaml; refused jobs
+#   move to the Colab queue. `if_under_cap` groups launch only after the others finish, and only
+#   if the projected spend still stays under the cap.
+# platform: colab -> the Colab GPU runner (Pro+, 600 units), in this order: Olmo core native,
+#   Olmo deployed, the Think chain, then any job Modal refused. An A100 session takes the
+#   A100-only jobs first, then the largest; an L4 session takes the smallest (D-074).
+# Copies (D-063) and verification, checks and metrics are CPU jobs on the Drive side. The RL
+# trajectory's DPO and final cells and the sweep's T 1.0 cells are copied from the Colab core's
+# native shards ("pending-copy" until those exist); nothing on Colab waits for Modal.
 groups:
   - name: olmo_core_native
+    platform: colab
     experiment: experiments/main.yaml
     models: [olmo3_7b_instruct/base, olmo3_7b_instruct/sft_think_warmstart,
              olmo3_7b_instruct/sft, olmo3_7b_instruct/dpo, olmo3_7b_instruct/rlvr]
     decoders: [native]
   - name: tulu_core_native
+    platform: modal
     experiment: experiments/main.yaml
     models: [tulu3_8b/base, tulu3_8b/sft, tulu3_8b/dpo, tulu3_8b/rlvr]
     decoders: [native]
   - name: rlzero
+    platform: modal
     experiment: experiments/main.yaml
-    models: [olmo3_7b_rlzero/rlzero_code, olmo3_7b_rlzero/rlzero_math]
+    models: [olmo3_7b_rlzero/rlzero_code, olmo3_7b_rlzero/rlzero_math,
+             olmo31_7b_rlzero/rlzero_code, olmo31_7b_rlzero/rlzero_math]
   - name: rl_trajectory
+    platform: modal
     experiment: experiments/rl_trajectory.yaml
   - name: decoding_sweep
+    platform: modal
     experiment: experiments/decoding_sweep.yaml
-  - name: core_deployed
+  - name: tulu_deployed
+    platform: modal
+    if_under_cap: true
     experiment: experiments/main.yaml
+    models: [tulu3_8b/base, tulu3_8b/sft, tulu3_8b/dpo, tulu3_8b/rlvr]
+    decoders: [deployed]
+  - name: olmo_deployed
+    platform: colab
+    experiment: experiments/main.yaml
+    models: [olmo3_7b_instruct/base, olmo3_7b_instruct/sft_think_warmstart,
+             olmo3_7b_instruct/sft, olmo3_7b_instruct/dpo, olmo3_7b_instruct/rlvr]
     decoders: [deployed]
   - name: think
+    platform: colab
     experiment: experiments/think.yaml
-    optional: true

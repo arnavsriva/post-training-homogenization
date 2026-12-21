@@ -1,12 +1,16 @@
-"""CLI: budget status of the queue plan (D-067), and the truncation status of a run (D-045).
+"""CLI: status of both platforms (D-067, D-072), and the truncation status of a run (D-045).
 
     python scripts/status.py [--plan configs/queue.yaml] [--output-root R] [--used U]
-        [--budget B] [--config configs/experiments/X.yaml [--config-dir D] [--settings S]
-        [--no-queue]]
+        [--budget B] [--modal-live] [--config configs/experiments/X.yaml [--config-dir D]
+        [--settings S] [--no-queue]]
 
-Budget (always): jobs done and pending per plan group, compute units used so far from
-<output_root>/usage.jsonl (or --used, the figure Colab shows), the projected units for what is
-left, and a loud warning when that exceeds the remaining budget (homog.analysis.budget).
+Status (always, homog.analysis.platforms): jobs done, pending and pending-copy per platform;
+Colab: units used so far from <output_root>/usage.jsonl (or --used, the figure Colab shows),
+the projected units and GPU hours for what is left, the finish date at the current pace;
+Modal: dollars spent (the ledger in <output_root>/modal/, or the Volume's with --modal-live),
+the projected dollars and GPU hours left, the finish date. Loud warnings when Colab's
+projection exceeds its units, Modal's may pass its cap, the Modal share is unfinished 36 hours
+after its launch, or Modal jobs failed.
 
 Truncation (with --config): reads the run's complete generation shards (verification is not
 needed), prints the truncation rate of every model x format x task x decoder cell by the
@@ -21,12 +25,19 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
 import pandas as pd
 
-from homog.analysis.budget import report
+from homog.analysis.platforms import (
+    colab_section,
+    job_lines,
+    modal_section,
+    utc_now,
+    warning_block,
+)
 from homog.analysis.truncation import (
     CellStatus,
     plan_reruns,
@@ -43,10 +54,13 @@ from homog.generate.config import (
     resolve_output_root,
 )
 from homog.generate.shards import MANIFEST, write_bytes_atomic
-from homog.generate.usage import USAGE_FILE, load_compute_rates, read_usage
+from homog.generate.usage import load_compute_rates, read_all_usage
 from homog.jobs.plan import plan_jobs
 from homog.jobs.queue import JobQueue
+from homog.modal_share.ledger import MODAL_DIR, read_ledger
+from homog.modal_share.settings import load_modal_settings
 from homog.models.registry import load_model_registry
+from homog.sync.stores import ModalStore
 from homog.verify.config import load_verify_settings
 from homog.verify.stage import VERDICTS_DIR
 
@@ -68,6 +82,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--config-dir", type=Path, default=None, help="default: the YAML's ../..")
     p.add_argument("--settings", type=Path, default=None, help="default: <config-dir>/verify.yaml")
     p.add_argument("--no-queue", action="store_true", help="print only; write no rerun configs")
+    p.add_argument("--modal-live", action="store_true",
+                   help="read the Modal ledger from the Volume (needs the modal CLI)")  # fmt: skip
     return p
 
 
@@ -100,9 +116,35 @@ def budget_main(args: argparse.Namespace) -> None:
     budget = args.budget if args.budget is not None else rates.budget_units
     if budget is None:
         raise SystemExit("no budget: pass --budget or set budget_units in compute.yaml")
-    rep = report(args.plan, jobs, queue.load(), queue.stops(), read_usage(root / USAGE_FILE),
-                 root, repo, rates, budget, args.used, args.gpu)  # fmt: skip
-    print("\n".join(rep.lines))
+    state, stops = queue.load(), queue.stops()
+    usage = read_all_usage(root)
+    settings = load_modal_settings(args.plan.resolve().parent / "modal.yaml")
+    now = utc_now()
+    jl, pending = job_lines(state, jobs)
+    print(f"== Jobs per platform: {args.plan}; output root {root} ==")
+    print("\n".join(jl + pending))
+    print()
+    colab, _ = colab_section(args.plan, jobs, state, stops, usage, root, repo, rates, budget,
+                             args.used, args.gpu, now)  # fmt: skip
+    print("\n".join(colab))
+    print()
+    with tempfile.TemporaryDirectory() as tmp:
+        ledger_root, source = root, f"Drive ({root / MODAL_DIR}, as of the last sync)"
+        if args.modal_live:
+            ledger_root, source = Path(tmp), f"the Volume {settings.output_volume} (live)"
+            store = ModalStore(settings.output_volume, repo / "modal_app.py")
+            inv = store.inventory([MODAL_DIR, "usage/modal"], "none")
+            store.fetch(list(inv.files), inv.files, ledger_root)
+            usage = usage + read_all_usage(ledger_root)
+            # the test job's throughput, which the admission also projects with (D-075)
+            test = ModalStore(settings.output_volume, repo / "modal_app.py",
+                              prefix=settings.test.root)  # fmt: skip
+            tinv = test.inventory(["usage/modal"], "none")
+            test.fetch(list(tinv.files), tinv.files, ledger_root / "test")
+            usage = usage + read_all_usage(ledger_root / "test")
+        lines, warn = modal_section(jobs, read_ledger(ledger_root, now), settings, root, repo,
+                                    rates, usage, source, plan_path=args.plan)  # fmt: skip
+    print("\n".join(lines + warning_block(warn)))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

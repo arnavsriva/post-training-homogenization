@@ -1,0 +1,5 @@
+# The modal CLI for modal_app.py and the sync scripts, in its OWN environment (D-076):
+# modal 1.4.2 needs protobuf<7, and requirements.txt pins protobuf 7.37.0 for the
+# project stack. Install with: python -m venv .modal-cli && .modal-cli/bin/pip install -r
+# requirements-modal.txt, then point HOMOG_MODAL_BIN at .modal-cli/bin/modal.
+modal==1.4.2

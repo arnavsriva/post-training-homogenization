@@ -29,7 +29,7 @@ from homog.analysis.verdict_summary import compact, load_verdicts, verdict_count
 from homog.generate.config import load_experiment, load_prompt_registry, resolve_output_root
 from homog.generate.plan import resolve_model
 from homog.generate.prompting import query_text
-from homog.generate.usage import USAGE_FILE, UsageLog, detect_device
+from homog.generate.usage import UsageLog, detect_device, usage_path
 from homog.models.registry import (
     DatasetEntry,
     load_dataset_registry,
@@ -170,7 +170,7 @@ def main(argv: Sequence[str] | None = None, load_prompts: PromptLoader | None = 
     outcomes: Counter[str] = Counter()
     for r in results:
         outcomes.update(r.outcomes)
-    UsageLog(root / USAGE_FILE, detect_device(), None).log(
+    UsageLog(usage_path(root), detect_device(), None).log(
         "verify",
         wall,
         run=config.name,

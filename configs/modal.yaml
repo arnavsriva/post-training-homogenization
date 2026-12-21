@@ -1,0 +1,42 @@
+# The Modal share (D-072, D-075): what modal_app.py builds and how it controls spend.
+app_name: homog
+# Volumes. The output Volume holds the complete set of results (Modal's own shards, and Colab's
+# pushed up by scripts/sync_results.py --drive-to-modal) in the Drive layout. No script deletes
+# or overwrites a file on it; only the author deletes it, by hand. The model cache may be
+# cleared after the runs.
+output_volume: homog-outputs
+model_volume: homog-models
+hf_secret: huggingface-secret  # a Modal secret with HF_TOKEN (Llama 3.1 is gated)
+python_version: "3.12"         # Colab's Python (D-054); the packages are requirements-colab.txt
+gpu: [H100, A100-80GB]         # first choice, then the fallback
+# What each GPU container reserves. Modal bills max(reserved, used) for CPU and memory, on top
+# of the GPU, so they are part of the cost.
+gpu_container: {cpu: 4.0, memory_gib: 32.0, timeout_h: 20}
+cpu_container: {cpu: 1.0, memory_gib: 2.0}  # model downloads, checksums, the coordinator
+# Prices given by the author on 2026-12-20 (UNVERIFIED against modal.com/pricing).
+prices:
+  gpu_per_s: {H100: 0.001192, A100-80GB: 0.000747}
+  cpu_core_per_s: 0.0000131
+  memory_gib_per_s: 0.00000222
+spend_cap_usd: 100.0
+# Held back from the cap for costs no job meters: image builds, container start-up before the
+# job's clock starts, the coordinator and the model downloads' first minutes.
+reserve_usd: 3.0
+# A job may spend this multiple of its projected (high) cost before it is stopped; its finished
+# shards stay, and the rest of the job moves to the Colab queue.
+allowance_factor: 1.5
+max_attempts: 2
+# Spec-sheet figures used to scale the pilot's A100 40GB throughput until a Modal shard is
+# measured (D-057's bracket: compute-bound to bandwidth-bound). Dense bf16 (the datasheets'
+# larger figures assume sparsity). From the NVIDIA datasheets, not re-checked (UNVERIFIED).
+gpus:
+  - {name: H100, pattern: "H100", bf16_dense_tflops: 989, memory_bandwidth_gbs: 3350, memory_gb: 80,
+     spec_source: "NVIDIA H100 SXM5 datasheet (1,979 TFLOPS with sparsity), UNVERIFIED"}
+  - {name: A100-80GB, pattern: "A100.*80", bf16_dense_tflops: 312, memory_bandwidth_gbs: 2039, memory_gb: 80,
+     spec_source: "NVIDIA A100 SXM4 80GB datasheet, UNVERIFIED"}
+# The 36-hour fallback (D-072): past this, or once a Modal job fails for good, status.py warns
+# loudly and the Colab queue may take over the Modal share's remaining jobs.
+fallback_after_h: 36
+# The test job run before the launch (`modal run modal_app.py::test`): its own output root on
+# the Volume, so its --limit shards never mix with the real layout. Its cost counts.
+test: {job: core/generate/tulu3_8b/sft@native, limit: 5, root: modal_test}

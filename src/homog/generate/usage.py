@@ -23,7 +23,14 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from homog.platform import detect_platform
+
 USAGE_FILE = "usage.jsonl"
+# A job may log to its own file instead (a path relative to the output root, D-073): Modal runs
+# one container per checkpoint in parallel, and appends from several containers to one file on
+# a Modal Volume would lose lines. Status reads usage.jsonl and every usage/**/*.jsonl.
+USAGE_FILE_ENV = "HOMOG_USAGE_FILE"
+USAGE_DIR = "usage"
 
 
 class _Strict(BaseModel):
@@ -131,6 +138,7 @@ class UsageLog:
         self.path = path
         self.device = device
         self.units_per_hour = rates.units_per_hour(device.gpu_name) if rates else None
+        self.platform = detect_platform()
 
     def log(self, event: str, wall_s: float, **fields: Any) -> dict[str, Any]:
         row = {
@@ -140,6 +148,7 @@ class UsageLog:
             "gpu_name": self.device.gpu_name,
             "gpu_memory_mib": self.device.gpu_memory_mib,
             "hostname": self.device.hostname,
+            "platform": self.platform,
             "units_per_hour": self.units_per_hour,
             "est_units": estimate_units(wall_s, self.units_per_hour),
             **fields,
@@ -150,6 +159,31 @@ class UsageLog:
             fh.flush()
             os.fsync(fh.fileno())
         return row
+
+
+def usage_path(root: Path) -> Path:
+    """This process's usage log: $HOMOG_USAGE_FILE (relative to the root), else usage.jsonl."""
+    own = os.environ.get(USAGE_FILE_ENV)
+    return root / own if own else root / USAGE_FILE
+
+
+def read_all_usage(root: Path) -> list[dict[str, Any]]:
+    """usage.jsonl plus every usage/**/*.jsonl (Modal's per-job logs, synced to Drive). On the
+    Volume, Colab's usage.jsonl arrives again under a new name (usage.v<sha8>.jsonl) each time
+    it grew, since nothing there is overwritten (D-076); a row in several copies counts once."""
+    rows = read_usage(root / USAGE_FILE)
+    for path in sorted(root.glob("usage.v*.jsonl")):  # later copies of it, on the Volume
+        rows += read_usage(path)
+    for path in sorted((root / USAGE_DIR).rglob("*.jsonl")) if (root / USAGE_DIR).is_dir() else []:
+        rows += read_usage(path)
+    seen: set[str] = set()
+    out = []
+    for row in rows:
+        key = json.dumps(row, sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            out.append(row)
+    return out
 
 
 def read_usage(path: Path) -> list[dict[str, Any]]:

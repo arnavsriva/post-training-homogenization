@@ -11,8 +11,8 @@ name: rl_trajectory
 backend: vllm
 seed: 20261130  # the core run's: copied samples are exactly what this run would draw (D-063)
 k: 16
-max_new_tokens: null
-max_model_len: 4096
+max_new_tokens: null  # per task below: 2048, MATH-500 4096 (D-072)
+max_model_len: 6144  # longest input (base few-shot MATH-500, 1681) + 4096 (D-072)
 shard_size: 50
 entropy_topk: 20
 entropy_threshold: 1.0
@@ -29,8 +29,8 @@ models:
   - {lineage: olmo3_7b_instruct, checkpoint: step_200}
   - {lineage: olmo3_7b_instruct, stage: rlvr}         # step 450, copied
 tasks:
-  - {task: humanevalplus, n_prompts: 150}
-  - {task: mbppplus, n_prompts: 150}
-  - {task: math500, n_prompts: 150}
-  - {task: noveltybench, split: curated}
+  - {task: humanevalplus, n_prompts: 150, max_new_tokens: 2048}
+  - {task: mbppplus, n_prompts: 150, max_new_tokens: 2048}
+  - {task: math500, n_prompts: 150, max_new_tokens: 4096}
+  - {task: noveltybench, split: curated, max_new_tokens: 2048}
 vllm: {gpu_memory_utilization: 0.90, enforce_eager: false}

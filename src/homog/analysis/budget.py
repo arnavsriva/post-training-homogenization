@@ -254,6 +254,8 @@ def job_cost(job: Job, cache: _Cache, root: Path, m: Measured, rates: ComputeRat
 class BudgetReport:
     lines: list[str]
     over_budget: bool
+    # GPU -> (low, high) projected GPU hours for what is left, on the GPU it is priced on
+    hours: dict[str, tuple[float, float]] = field(default_factory=dict)
 
 
 def report(
@@ -269,9 +271,13 @@ def report(
     used_override: float | None = None,
     ref_gpu: str | None = None,
     make_services: Callable[[ExperimentConfig], Services] = default_services,
+    used_usage: Sequence[Mapping[str, Any]] | None = None,
+    title: str | None = None,
 ) -> BudgetReport:
     """`ref_gpu`: the GPU the cumulative column and the warning use (default: the prior's,
-    the A100 that Q-007 prefers for Olmo)."""
+    the A100 that Q-007 prefers for Olmo). `usage` measures throughput and lengths;
+    `used_usage` (default: the same) counts the units used, e.g. only Colab's rows (D-072).
+    Plan groups without jobs in `jobs` are left out."""
     plan = load_plan(plan_path)
     done, failed = state.done_ids(), state.failed_ids()
     # A job's --limit is set when it is seeded (e.g. the smoke queue); the queue entry has it.
@@ -286,11 +292,11 @@ def report(
     if names and ref not in names:
         raise ValueError(f"unknown GPU {ref!r}; compute.yaml projects {names}")
     names = sorted(names, key=lambda n: n != ref)  # the reference GPU first
-    by_gpu = units_used(usage)
+    by_gpu = units_used(usage if used_usage is None else used_usage)
     logged = sum(by_gpu.values())
     used = logged if used_override is None else used_override
     remaining = budget - used
-    lines = [f"== Budget status: {plan_path} ==",
+    lines = [f"== {title or 'Budget status'}: {plan_path} ==",
              f"output root {root}; queue: {len(state.todo)} todo, {len(state.done)} done, "
              f"{len(state.failed)} failed"]  # fmt: skip
     for s in stops:
@@ -302,11 +308,14 @@ def report(
     lines += ["", head]
     cum = [0.0, 0.0]
     total = {n: [0.0, 0.0] for n in names}
+    hours = {n: [0.0, 0.0] for n in names}
     out_lo = out_hi = None
     bases: set[str] = set()
     moved: set[str] = set()
     for grp in plan.groups:
         gj = [j for j in jobs if j.group == grp.name]
+        if not gj:
+            continue
         gen = [j for j in gj if j.kind == "generate"]
         cpu = [j for j in gj if j.kind != "generate"]
         left = [j for j in gen if j.id not in done]
@@ -315,6 +324,10 @@ def report(
             bases |= c.basis
             for col, on in c.moved.items():
                 moved.add(f"{c.job.model} on {on} in the {col} column")
+            for n in names:
+                lo_h, hi_h = c.hours[c.moved.get(n, n)]
+                hours[n][0] += lo_h
+                hours[n][1] += hi_h
         row = (f"{grp.name + (' (optional)' if grp.optional else ''):18s} "
                f"{sum(j.id in done for j in gen):>5d}/{len(gen):<3d}done "
                f"{sum(j.id in done for j in cpu):>5d}/{len(cpu):<3d}done "
@@ -367,7 +380,7 @@ def report(
                   "!!! The queue runs in plan order, so earlier groups finish first. Cut from the "
                   "end of configs/queue.yaml (DECISIONS D-062).",
                   WARN_BAR]  # fmt: skip
-    return BudgetReport(lines, over)
+    return BudgetReport(lines, over, {n: (lo, hi) for n, (lo, hi) in hours.items()})
 
 
 def _rate(rates: ComputeRates, name: str) -> float:

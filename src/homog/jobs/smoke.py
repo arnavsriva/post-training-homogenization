@@ -86,7 +86,7 @@ def smoke_experiment(exp: dict[str, Any], max_new_tokens: int) -> dict[str, Any]
     out["backend"] = "transformers"
     out["transformers"] = {"device": "cpu", "dtype": "float32"}
     out["max_new_tokens"] = max_new_tokens
-    out["tasks"] = [
+    out["tasks"] = [  # a task's own budget (D-056, D-072) gives way to the smoke's
         {k: v for k, v in t.items() if k not in SMOKE_DROPPED_TASK_KEYS} for t in exp["tasks"]
     ]
     models = []

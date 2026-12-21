@@ -62,8 +62,8 @@ lineages:
     description: Olmo 3.1 RL-Zero (same base; the Olmo 3 Math card names 3.1 as its new_version)
     required: false
     stages:
-      - {stage: rlzero_code, kind: rlzero, model_id: allenai/Olmo-3.1-7B-RL-Zero-Code, revision: 1ca3bb30f0e51b7ef05f7d0fefcf0e6b14eefc90}
-      - {stage: rlzero_math, kind: rlzero, model_id: allenai/Olmo-3.1-7B-RL-Zero-Math, revision: 364820b002fc8e81d11a81c7fc9dd6b49c83cd05}
+      - {stage: rlzero_code, kind: rlzero, model_id: allenai/Olmo-3.1-7B-RL-Zero-Code, revision: 1ca3bb30f0e51b7ef05f7d0fefcf0e6b14eefc90, prompt_format: raw_chat}
+      - {stage: rlzero_math, kind: rlzero, model_id: allenai/Olmo-3.1-7B-RL-Zero-Math, revision: 364820b002fc8e81d11a81c7fc9dd6b49c83cd05, prompt_format: raw_chat}
     rl_checkpoints:
       - {model_id: allenai/Olmo-3.1-7B-RL-Zero-Code, stage: rlzero_code, kind: rlzero, branch_pattern: "^step_?\\d+$", detail: false}
       - {model_id: allenai/Olmo-3.1-7B-RL-Zero-Math, stage: rlzero_math, kind: rlzero, branch_pattern: "^step_?\\d+$", detail: false}
@@ -72,7 +72,7 @@ lineages:
     description: RL-Zero on a math+code+IF mix, the closest RL-Zero match to Instruct's mixed RL
     required: false
     stages:
-      - {stage: rlzero_mix, kind: rlzero, model_id: allenai/Olmo-3-7B-RL-Zero-Mix, revision: 73b2b1a50d94aec859e22c9b4a524416b5a3a739}
+      - {stage: rlzero_mix, kind: rlzero, model_id: allenai/Olmo-3-7B-RL-Zero-Mix, revision: 73b2b1a50d94aec859e22c9b4a524416b5a3a739, prompt_format: raw_chat}
 
   tulu3_8b:
     description: Tulu 3 8B replication lineage (base is gated)

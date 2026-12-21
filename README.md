@@ -17,13 +17,17 @@ the Olmo 3 and Tulu 3 pipelines and measure where output diversity is lost.
 CLAUDE.md            project brief + coding conventions (read first)
 DECISIONS.md         every design decision, dated, with rejected alternatives; Hub snapshot
 OBSERVATIONS.md      results and surprises
+RUNBOOK.md           how to run the Colab share (for a second user) and where results live
+modal_app.py         the Modal share: image, Volumes, metered jobs under a $100 cap (D-075)
 configs/             models.yaml (lineages, pinned SHAs), datasets.yaml, decoding.yaml,
                      prompts.yaml, compute.yaml, verify.yaml, metrics.yaml, experiments/
-src/homog/           models/ generate/ tasks/ verify/ metrics/ analysis/
+src/homog/           models/ generate/ tasks/ verify/ metrics/ checks/ analysis/ jobs/
+                     modal_share/ sync/
 scripts/             thin CLIs (verify_hub, generate, preview_inputs, summarize_run,
                      verify, summarize_verdicts, status, metrics, summarize_metrics,
                      make_annotation_set, score_annotations, calibrate_strategy_thresholds,
-                     jobs, pilot_report)
+                     jobs, pilot_report, rq1_report, sync_results, pull_results,
+                     check_copies, snapshot)
 notebooks/           Colab runners: run_colab (GPU driver), cpu_stage (CPU runtime)
 tests/               offline pytest suite
 paper/               related_work.md, drafts
