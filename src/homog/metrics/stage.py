@@ -55,13 +55,13 @@ from homog.metrics.prompt_metrics import (
     semantic_view,
     strategy_view,
 )
-from homog.models.registry import DatasetRegistry
+from homog.models.registry import REASONING_FORMATS, DatasetRegistry
 from homog.verify.stage import VERDICTS_DIR, VERIFIER_OF_TASK, GenUnit, discover_units, task_split
 from homog.verify.truncation import GRADING_POLICY, graded_record
 
 log = logging.getLogger("homog.metrics")
 
-METRICS_VERSION = "metrics-1"  # bump when a metric's definition changes
+METRICS_VERSION = "metrics-2"  # bump when a metric's definition changes (2: D-070)
 
 
 def metric_dir(root: Path, unit: GenUnit) -> Path:
@@ -137,6 +137,7 @@ class Resources:
             fp["lexical"] = {**lexical, "tagger": self.tagger.fingerprint()}
         if task.partition:
             fp["partition"] = self.scorer.fingerprint()
+        fp["full_output"] = s.full_output.model_dump(mode="json")
         if task.strategy == "code":
             fp["strategy"] = {
                 "normalizer": STRATEGY_NORMALIZER,
@@ -189,6 +190,7 @@ def to_samples(
     for r in records:
         g = graded_record(r, extra_stops)
         v = None if verdicts is None else verdicts[(r["prompt_id"], r["sample_idx"])]
+        reasoning = r["prompt_format"] in REASONING_FORMATS
         out[r["prompt_id"]].append(
             Sample(
                 sample_idx=r["sample_idx"],
@@ -198,6 +200,8 @@ def to_samples(
                 status=None if v is None else v["status"],
                 program=None if v is None or v["verifier"] != "code" else v["extracted"],
                 reference_ok=None if v is None else v["reference_ok"],
+                full_text=r["text"] if reasoning else None,
+                entropy_mean=(r.get("entropy") or {}).get("mean"),
             )
         )
     return out

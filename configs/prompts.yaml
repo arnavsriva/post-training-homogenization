@@ -13,6 +13,12 @@
 #                  solutions; those prompts are dropped from evaluation for every model and
 #                  format, so all checkpoints see the same evaluation prompts. `shots` give
 #                  inline exemplars for data without reference responses.
+#   raw_chat:      the raw task text (`user`, default "{prompt}") as the user message of the
+#                  checkpoint's own template, with no instruction, assistant prefix or stop
+#                  strings (RL-Zero and the Think chain, whose templates carry their own
+#                  instructions; D-064). Grading reads the answer after the last
+#                  `reasoning.close` tag (default </think>); if the template left a reasoning
+#                  block open and the model never closed it, there is no answer.
 #   stop:          strings that end generation (the text is cut before them).
 #
 # Code formats copy EvalPlus (github.com/evalplus/evalplus @ 26d6d00bb1fd,
@@ -33,6 +39,7 @@ formats:
       shot_ids: [HumanEval/0, HumanEval/1, HumanEval/2]  # exemplar = prompt + canonical_solution
       separator: "\n\n"
       stop: ["<|endoftext|>", "<|endofmask|>", "</s>", "\nif __name__", "\ndef main(", "\nprint(", "\ndef ", "\nclass ", "\nimport ", "\nfrom ", "\nassert "]
+    raw_chat: {user: "{prompt}"}
 
   mbppplus:
     chat:
@@ -45,6 +52,7 @@ formats:
       shot_ids: [Mbpp/2, Mbpp/3, Mbpp/4]  # exemplar = EvalPlus prompt + reference `code`
       separator: "\n\n"
       stop: ["<|endoftext|>", "<|endofmask|>", "</s>", "\nif __name__", "\ndef main(", "\nprint(", "\n\"\"\"", "\nassert"]
+    raw_chat: {user: "{prompt}"}
 
   math500:
     chat:
@@ -56,6 +64,7 @@ formats:
       shot_ids: [test/precalculus/807.json, test/intermediate_algebra/1994.json, test/algebra/2584.json]
       separator: "\n\n"
       stop: ["\nProblem:"]
+    raw_chat: {user: "{prompt}"}
 
   noveltybench:
     chat:
@@ -75,3 +84,4 @@ formats:
           response: "Rain tapped steadily against the window while the streetlights flickered on early under a gray sky."
       separator: "\n\n"
       stop: ["\nUser:"]
+    raw_chat: {user: "{prompt}"}

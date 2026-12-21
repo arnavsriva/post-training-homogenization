@@ -38,6 +38,9 @@ class GpuRate(_Strict):
     bf16_dense_tflops: float | None = None
     memory_bandwidth_gbs: float | None = None
     spec_source: str | None = None
+    # GPU memory (GB): a job whose model needs more (min_gpu_memory_gb, D-070) is projected on
+    # the smallest GPU that has enough.
+    memory_gb: float | None = None
 
     @field_validator("pattern")
     @classmethod
@@ -46,9 +49,26 @@ class GpuRate(_Strict):
         return v
 
 
+class TaskPrior(_Strict):
+    tokens_per_s: float
+    mean_tokens: tuple[float, float]  # (low, high) output tokens per sample at a 4096 window
+
+
+class ThroughputPrior(_Strict):
+    """What scripts/status.py projects with until usage.jsonl holds GPU shards of the plan's
+    own runs (D-067): the pilot's measurements."""
+
+    source: str
+    gpu: str  # a `name` in `gpus`
+    load_overhead_min: float
+    tasks: dict[str, TaskPrior]
+
+
 class ComputeRates(_Strict):
     source: str
     gpus: tuple[GpuRate, ...]
+    budget_units: float | None = None  # the monthly allowance status.py compares against
+    prior: ThroughputPrior | None = None
 
     def units_per_hour(self, gpu_name: str | None) -> float | None:
         """Rate of the first pattern that matches; None for an unknown GPU or no GPU."""

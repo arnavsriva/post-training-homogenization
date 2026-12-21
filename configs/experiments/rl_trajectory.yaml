@@ -1,0 +1,36 @@
+# RL trajectory (RQ3; D-062, D-065): diversity and token entropy along the RLVR run of Olmo 3 7B
+# Instruct. The DPO checkpoint is step 0 and the final model (`main`) is step 450 (D-019); both
+# are copied from the core run's native samples (D-063), so only the six intermediate branches
+# are generated. Branches exist every 50 steps (step_050 .. step_400), so an exact even spacing of
+# six is impossible; these are the branches nearest an even 7-way split of 0..450 (D-065).
+# They run farthest-first (each next one halves the largest gap), so a cut leaves even coverage.
+# 150 prompts per task (NoveltyBench: all 100), a seeded subset shared with
+# decoding_sweep.yaml and nested in the core run's prompts (D-060). Native decoding only.
+# 6 generated models x 550 prompts x 16 = 52,800 samples.
+name: rl_trajectory
+backend: vllm
+seed: 20261130  # the core run's: copied samples are exactly what this run would draw (D-063)
+k: 16
+max_new_tokens: null
+max_model_len: 4096
+shard_size: 50
+entropy_topk: 20
+entropy_threshold: 1.0
+decoders: [native]
+reuse:
+  - {experiment: main.yaml, decoders: [native]}
+models:
+  - {lineage: olmo3_7b_instruct, stage: dpo}          # step 0, copied
+  - {lineage: olmo3_7b_instruct, checkpoint: step_250}
+  - {lineage: olmo3_7b_instruct, checkpoint: step_150}
+  - {lineage: olmo3_7b_instruct, checkpoint: step_400}
+  - {lineage: olmo3_7b_instruct, checkpoint: step_050}
+  - {lineage: olmo3_7b_instruct, checkpoint: step_300}
+  - {lineage: olmo3_7b_instruct, checkpoint: step_200}
+  - {lineage: olmo3_7b_instruct, stage: rlvr}         # step 450, copied
+tasks:
+  - {task: humanevalplus, n_prompts: 150}
+  - {task: mbppplus, n_prompts: 150}
+  - {task: math500, n_prompts: 150}
+  - {task: noveltybench, split: curated}
+vllm: {gpu_memory_utilization: 0.90, enforce_eager: false}

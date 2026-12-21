@@ -25,7 +25,8 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 
 - **RQ1 Stage attribution (replication)**: diversity lost at each transition, per domain (code,
   math, open-ended).
-  - Olmo 3 Instruct: base -> Think-SFT warm start -> Instruct-SFT -> DPO -> RLVR (D-029).
+  - Olmo 3 Instruct: base -> Think-SFT warm start -> Instruct-SFT -> DPO -> RLVR (D-029,
+    D-069). Its SFT step is two transitions: base -> Think-SFT and Think-SFT -> Instruct-SFT.
   - Tulu 3: base -> SFT -> DPO -> RLVR.
 - **RQ2 Correct but homogeneous (contribution)**: among correct code/math answers, does RLVR
   reduce the number of distinct solution strategies, and does that predict a pass@k crossover
@@ -43,14 +44,15 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 ## Models (all verified on the Hub; ids and SHAs live in `configs/models.yaml`)
 
 - Olmo 3 7B Instruct: `allenai/Olmo-3-1025-7B` -> `Olmo-3-7B-Think-SFT` (warm start, D-029) ->
-  `Olmo-3-7B-Instruct-SFT` -> `-DPO` -> `Olmo-3-7B-Instruct`. Sampling Think-SFT within 4096
-  tokens is Q-008.
+  `Olmo-3-7B-Instruct-SFT` -> `-DPO` -> `Olmo-3-7B-Instruct`. Think-SFT reasons
+  (`reasoning_chat`, D-070): native only, 4096 new tokens on MATH-500 and 2048 elsewhere,
+  `max_model_len` 5120, A100 only (`min_gpu_memory_gb`), graded after `</think>`.
 - RL-Zero: `allenai/Olmo-3-7B-RL-Zero-Code`, `-Math`. Optional: Olmo 3.1 RL-Zero Code/Math,
   RL-Zero-Mix.
 - Tulu 3 8B: `meta-llama/Llama-3.1-8B` (gated) -> `allenai/Llama-3.1-Tulu-3-8B-SFT` -> `-DPO` ->
   `Llama-3.1-Tulu-3-8B`.
 - Optional, budget permitting: the rest of the Think chain, `-Think-DPO` -> `Olmo-3-7B-Think`
-  (Think-SFT itself is now required).
+  (Think-SFT itself is required and runs in `main.yaml`).
 - CPU test model only: `Qwen/Qwen2.5-0.5B-Instruct`.
 
 ## Tasks and sampling
@@ -103,15 +105,48 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   task); results in OBSERVATIONS 2026-12-20. `scripts/pilot_report.py --config X` prints a
   run's results with CIs and projects the units of the `--project` experiments on L4 and A100
   from that run's throughput and lengths.
-- Run plan (D-059, adopted 2026-12-20), four staged configs in `configs/experiments/`, run in
-  this order:
-  1. `core` (Olmo Instruct-SFT, DPO, final; all prompts; native + deployed);
-  2. `rq3` (4 RL steps, native, 100 prompts per task);
-  3. `rq5` (min-p 0.1 at T 1.0, 1.5 and 2.0, D-061);
-  4. `replication` (Tulu chain deployed, Olmo base, Think-SFT; MATH-500 at 200).
-  Seed each later stage only after the core stage's re-projection. D-059 also gives the cut
-  order. A model entry can run a subset of the experiment's decoders (`decoders:`, D-060).
-  Verification and metrics run on a CPU runtime, not in the GPU session (`CPU_STAGES_HERE`).
+- Experiment set (D-062, adopted 2026-12-20; supersedes D-059's sizes and D-061's grid).
+  Configs in `configs/experiments/`:
+  - `main` (run name `core`): Olmo base, Think-SFT (native only), SFT, DPO and final; Tulu
+    base, SFT, DPO and final; RL-Zero-Code on the code tasks and RL-Zero-Math on MATH-500; all
+    prompts; native and deployed.
+  - `rl_trajectory`: DPO (step 0), `step_250/150/400/050/300/200` (D-065) and final; native;
+    150 prompts per task.
+  - `decoding_sweep`: Olmo final, SFT, DPO and base at T 0.6, 0.8, 1.0 and 1.2, plus min-p 0.1
+    at T 1.5; the same 150.
+  - `think` (optional): Think-DPO and Think (Think-SFT's samples are core's).
+- `configs/queue.yaml` orders them (`seed --plan`; D-069):
+  1. Olmo core native (5 stages);
+  2. Tulu core native;
+  3. RL-Zero;
+  4. RL trajectory;
+  5. decoding sweep;
+  6. core deployed (no Think-SFT);
+  7. Think chain.
+
+  Cut from the end if the projection exceeds the budget.
+- Model entries can restrict decoders (`decoders:`, D-060) and tasks (`tasks:`, D-064).
+- Samples already drawn by another run are copied by a CPU job (`reuse:`, D-063).
+- RL-Zero uses `raw_chat`: the raw task text in its own template, graded after the last
+  `</think>` (D-064). Think-SFT and the Think chain use `reasoning_chat`: the chat
+  instruction with no assistant prefix or stops, graded after `</think>` (D-070). A model
+  entry can set its own `max_new_tokens` per task, `max_model_len` and `min_gpu_memory_gb`.
+- Diversity in reasoning cells (D-070): answer-level metrics read the text after `</think>`;
+  `token_entropy` and the appendix `full_*` metrics read the whole output.
+- Verification, copies, checks and metrics run on a CPU runtime, not in the GPU session
+  (`CPU_STAGES_HERE`).
+- Sanity checks (D-066): `python -m homog.checks` after each model's verify, against the card
+  numbers in `configs/checks.yaml`. Exit 3 stops the lineage in `queue/stops.yaml`;
+  `python -m homog.jobs unstop LINEAGE` releases it.
+- Budget (D-067): `scripts/status.py [--plan configs/queue.yaml] [--used U]` prints jobs done
+  and pending, units used, the projection for what is left (the pilot prior in
+  `compute.yaml` until measured), and a loud warning past `budget_units`.
+- The whole queue runs on CPU with the tiny model: `python -m homog.jobs smoke --plan
+  configs/queue.yaml --limit 2` (D-068).
+- RQ1 (D-071): `python scripts/rq1_report.py --config configs/experiments/main.yaml
+  [--figure-metric M]` prints per-stage values and per-transition changes per domain, with
+  paired CIs. It writes CSVs and the figure to `<output_root>/analysis/rq1/<decoder>/`. The
+  chains are `chain:` in `models.yaml`.
 
 ## Compute constraints (hard)
 
@@ -147,8 +182,10 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   per-stage prompt format only in `configs/models.yaml`; datasets in `configs/datasets.yaml`;
   named decoders in `configs/decoding.yaml` (every sampling parameter explicit, D-033); prompt
   templates in `configs/prompts.yaml` (D-032, D-036); compute-unit rates in
-  `configs/compute.yaml`; verifier settings in `configs/verify.yaml`; metric settings and
-  embedders in `configs/metrics.yaml`. No hard-coded paths:
+  `configs/compute.yaml` (with the budget and the pilot prior); verifier settings in
+  `configs/verify.yaml`; metric settings and embedders in `configs/metrics.yaml`; card
+  references and check thresholds in `configs/checks.yaml`; the queue's order in
+  `configs/queue.yaml`. No hard-coded paths:
   output root comes from config or the `HOMOG_OUTPUT_ROOT` environment variable (Drive on
   Colab).
 - Seeds fixed in config and logged in every record.
@@ -168,13 +205,13 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 
 ```
 configs/      models.yaml, datasets.yaml, decoding.yaml, prompts.yaml, compute.yaml,
-              verify.yaml, metrics.yaml, experiments/*.yaml
-src/homog/    models/ generate/ tasks/ verify/ metrics/ analysis/ jobs/
+              verify.yaml, metrics.yaml, checks.yaml, queue.yaml, experiments/*.yaml
+src/homog/    models/ generate/ tasks/ verify/ metrics/ checks/ analysis/ jobs/
 scripts/      CLIs: verify_hub, generate (= python -m homog.generate), preview_inputs,
               summarize_run, verify (= python -m homog.verify), summarize_verdicts, status,
               metrics (= python -m homog.metrics), summarize_metrics, make_annotation_set,
               score_annotations, calibrate_strategy_thresholds, jobs (= python -m homog.jobs),
-              pilot_report
+              pilot_report, rq1_report
 notebooks/    Colab runners: run_colab (driver), cpu_stage; older per-stage runners
 tests/        offline pytest suite
 paper/        related_work.md, drafts

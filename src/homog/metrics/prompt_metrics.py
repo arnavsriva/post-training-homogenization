@@ -71,6 +71,14 @@ def metric_catalog(settings: MetricsSettings) -> dict[str, MetricInfo]:
         MetricInfo("pos_compression_ratio", "lower", "len_all", "template"),
         MetricInfo(f"pos_distinct_{lex.pos_ngram_n}", "higher", "len_all", "template"),
         MetricInfo("distinct_classes", "higher", "len_all", "partition"),
+        # Mean token entropy over the whole output, reasoning included (D-038, D-070).
+        MetricInfo("token_entropy", "higher", "len_full", "entropy"),
+        # Appendix view: the whole output, reasoning included (D-070).
+        *(
+            MetricInfo(f"full_distinct_{n}", "higher", "len_full", "full_output")
+            for n in settings.full_output.distinct_n
+        ),
+        MetricInfo("full_compression_ratio", "lower", "len_full", "full_output"),
     ]
     for prefix in ("ast", "cluster"):
         entries += [
@@ -86,12 +94,19 @@ class Sample:
     """One graded sample, with its verdict for code and math."""
 
     sample_idx: int
-    text: str  # as graded (D-045)
+    text: str  # as graded (D-045): for the reasoning formats, the answer after the block
     n_tokens: int
     truncated: bool
     status: str | None = None  # verdict status; None for the open-ended task
     program: str | None = None  # the verifier's extracted program (code)
     reference_ok: bool | None = None
+    # The whole output, reasoning block included (D-070); None: same as `text`.
+    full_text: str | None = None
+    entropy_mean: float | None = None  # mean token entropy over the whole output (D-038)
+
+    @property
+    def whole(self) -> str:
+        return self.text if self.full_text is None else self.full_text
 
 
 def _mean_len(texts: Sequence[str]) -> float | None:
@@ -193,6 +208,14 @@ def prompt_metrics(
         labels["partition"] = partition(texts)
         metrics["distinct_classes"] = len(set(labels["partition"]))
 
+    whole = [s.whole for s in samples]
+    ents = [s.entropy_mean for s in samples if s.entropy_mean is not None]
+    metrics["token_entropy"] = float(np.mean(ents)) if ents else None
+    if settings.full_output.enabled:
+        for n in settings.full_output.distinct_n:
+            metrics[f"full_distinct_{n}"] = distinct_n(whole, n)
+        metrics["full_compression_ratio"] = compression_ratio(whole)
+
     correct: list[Sample] | None = None
     strat: list[tuple[int, str]] = []
     if task.strategy is not None:
@@ -222,6 +245,8 @@ def prompt_metrics(
         "n_correct": None if correct is None else len(correct),
         "len_all": _mean_len([t for _, t in sem]) if not task.lexical else _mean_len(texts),
         "len_correct": _mean_len([t for _, t in strat]),
+        "len_full": _mean_len(whole),
+        "n_with_reasoning": sum(s.full_text is not None for s in samples),
         "metrics": metrics,
         "labels": labels,
     }

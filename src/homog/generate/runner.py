@@ -29,13 +29,16 @@ from homog.generate.plan import (
     ModelSpec,
     TaskData,
     WorkUnit,
+    context_length,
     max_tokens_for,
     prompt_seed,
     resolve_model,
+    task_max_new_tokens,
     unit_fingerprint,
 )
 from homog.generate.prompting import ModelInput, build_input, resolve_exemplars
 from homog.generate.records import DecodingRecord, GenerationRecord, TimingRecord, base_versions
+from homog.generate.reuse import SourceUnit, copy_inputs, copy_shard, open_source
 from homog.generate.shards import (
     jsonl_bytes,
     open_unit,
@@ -53,6 +56,7 @@ from homog.generate.usage import (
     load_compute_rates,
 )
 from homog.models.registry import (
+    CHAT_TEMPLATE_FORMATS,
     DatasetEntry,
     DatasetRegistry,
     ModelRegistry,
@@ -111,7 +115,7 @@ def default_services(config: ExperimentConfig) -> Services:
                 spec.model_id,
                 sha,
                 config.vllm,
-                config.max_model_len,
+                context_length(config, spec),  # a model's own context (D-070)
                 config.seed,
                 config.entropy_topk,
             )
@@ -138,6 +142,9 @@ class RunOptions:
     decoders: tuple[str, ...] | None = None  # None: every decoder of the experiment
     limit: int | None = None  # first N prompts per task
     keep_cache: bool = False
+    # decoder -> the run its samples are copied from where possible (D-063)
+    reuse_runs: tuple[tuple[str, str], ...] = ()
+    reuse_only: bool = False  # fail rather than load the model if a shard cannot be copied
 
     def __post_init__(self) -> None:
         if self.limit is not None and self.limit <= 0:
@@ -238,8 +245,11 @@ def plan_model(
     decoders = [d for d in config.decoders_for(ref) if opts.decoders is None or d in opts.decoders]
     spec = resolve_model(ref, regs.models)
     plan = ModelPlan(spec=spec, resolved_sha=services.resolve_sha(spec.model_id, spec.revision))
+    model_tasks = config.tasks_for(ref)
     for fmt in spec.formats:
         for td in tasks.values():
+            if td.task not in model_tasks:
+                continue
             for name in decoders:
                 unit = WorkUnit(td, fmt, regs.decoders.get(name), opts.limit)
                 unit_dir = model_dir(root, config, spec, fmt) / td.dir_name / name
@@ -281,7 +291,7 @@ def encode_inputs(
     prompts: Sequence[Prompt] | None = None,
 ) -> dict[str, EncodedInput]:
     """Token ids of every prompt; fails before any GPU time if a prompt does not fit."""
-    if fmt == "chat" and not encoder.has_chat_template:
+    if fmt in CHAT_TEMPLATE_FORMATS and not encoder.has_chat_template:
         raise ValueError(f"{spec.model_id} has no chat template but prompt_format is chat")
     formats = regs.prompts.get(td.task)
     exemplars = td.exemplars if fmt == "base_fewshot" else ()
@@ -289,7 +299,8 @@ def encode_inputs(
     for p in td.prompts if prompts is None else prompts:
         mi = build_input(p, formats, fmt, spec.prefill_for(fmt), encoder.render_chat, exemplars)
         ids = tuple(encoder.encode(mi.text, mi.add_special_tokens))
-        budget = max_tokens_for(len(ids), config, td.max_new_tokens)
+        budget = max_tokens_for(len(ids), config, task_max_new_tokens(config, td, spec),
+                                context_length(config, spec))  # fmt: skip
         out[p.id] = EncodedInput(mi, ids, budget)
     return out
 
@@ -353,6 +364,80 @@ def _requests(
     ]
 
 
+def reuse_pending(
+    config: ExperimentConfig,
+    plan: ModelPlan,
+    regs: Registries,
+    root: Path,
+    opts: RunOptions,
+    usage: UsageLog,
+) -> tuple[list[PendingShard], int, list[str]]:
+    """Copy the pending shards that a source run already holds (D-063). Returns the shards
+    still to generate, how many were copied, and why the others could not be."""
+    sources = dict(opts.reuse_runs)
+    spec = plan.spec
+    left: list[PendingShard] = []
+    copied = 0
+    why: list[str] = []
+    opened: dict[Path, SourceUnit | str] = {}
+    for shard in plan.pending:
+        unit = shard.unit
+        run = sources.get(unit.decoder.name)
+        if run is None:
+            left.append(shard)
+            continue
+        rel = Path(spec.slug_for(unit.prompt_format), unit.data.dir_name)
+        src_dir = root / run / rel / unit.decoder.name
+        if src_dir not in opened:
+            fp = shard.manifest["fingerprint"]
+            opened[src_dir] = open_source(src_dir, fp)
+        src = opened[src_dir]
+        ids = [p.id for p in shard.prompts]
+        got = (
+            None
+            if isinstance(src, str)
+            else copy_shard(src, ids, config.k, config.name, shard.manifest["fingerprint_hash"])
+        )
+        if got is None or isinstance(src, str):
+            why.append(src if isinstance(src, str) else f"{src_dir}: shard {shard.index} prompts "
+                       "not all in the source's complete shards")  # fmt: skip
+            left.append(shard)
+            continue
+        t0 = time.monotonic()
+        copy_inputs(root / run / rel, shard.unit_dir.parent / "inputs.jsonl",
+                    [p.id for p in unit.data.prompts])  # fmt: skip
+        write_shard(shard.unit_dir, shard.manifest, shard.index, ids, got.records, got.stats,
+                    _now(), extra={"reused_from": run})  # fmt: skip
+        copied += 1
+        usage.log(
+            "shard",
+            time.monotonic() - t0,
+            run=config.name,
+            model=spec.slug_for(unit.prompt_format),
+            model_id=spec.model_id,
+            resolved_sha=plan.resolved_sha,
+            prompt_format=unit.prompt_format,
+            task=unit.data.task,
+            split=unit.data.split,
+            decoder=unit.decoder.name,
+            shard=shard.index,
+            n_prompts=len(ids),
+            n_samples=len(got.records),
+            output_tokens=got.output_tokens,
+            reused_from=run,
+        )
+        log.info(
+            "%s %s/%s shard %d: copied %d samples from run %s",
+            spec.slug_for(unit.prompt_format),
+            unit.data.dir_name,
+            unit.decoder.name,
+            shard.index,
+            len(got.records),
+            run,
+        )
+    return left, copied, sorted(set(why))
+
+
 def run_model(
     config: ExperimentConfig,
     ref: ModelRef,
@@ -366,6 +451,20 @@ def run_model(
     t_start = time.monotonic()
     plan = plan_model(config, ref, regs, services, root, tasks, opts)
     spec, sha = plan.spec, plan.resolved_sha
+    if plan.pending and opts.reuse_runs:
+        plan.pending, n_copied, why = reuse_pending(config, plan, regs, root, opts, usage)
+        for reason in why:
+            log.warning("%s: not reused, generating instead: %s", spec.slug, reason)
+        if n_copied and not plan.pending:
+            log.info("%s: %d shards copied, none to generate", spec.slug, n_copied)
+            return ModelResult(spec.slug, plan.n_shards, 0, 0, 0, 0.0, 0.0,
+                               time.monotonic() - t_start, 0)  # fmt: skip
+    if plan.pending and opts.reuse_only:
+        raise RuntimeError(
+            f"{spec.slug}: {len(plan.pending)} shards cannot be copied from "
+            f"{sorted({r for _, r in opts.reuse_runs})} and this job may not load the model "
+            "(--reuse-only). Is the source job done with the same settings?"
+        )
     if not plan.pending:
         log.info("%s: all %d shards complete, skipping", spec.slug, plan.n_shards)
         return ModelResult(spec.slug, plan.n_shards, 0, 0, 0, 0.0, 0.0, 0.0, 0)
@@ -477,6 +576,8 @@ def run_model(
                         backend=backend.name,
                         library_versions=versions,
                         created_at=now,
+                        reasoning_close=e.model_input.reasoning_close,
+                        reasoning_open=e.model_input.reasoning_open,
                     )
                     records.append(rec.model_dump(mode="json"))
             if stats and len(stats) != len(records):

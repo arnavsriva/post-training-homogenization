@@ -35,7 +35,7 @@ import numpy as np
 import pandas as pd
 
 from homog.generate.config import ExperimentConfig
-from homog.generate.plan import TaskData, resolve_model, task_max_new_tokens
+from homog.generate.plan import TaskData, context_length, resolve_model, task_max_new_tokens
 from homog.generate.usage import ComputeRates, GpuRate
 from homog.models.registry import ModelRegistry
 
@@ -68,7 +68,7 @@ def measure(usage: Sequence[Mapping[str, Any]], run: str, rates: ComputeRates) -
     for u in usage:
         if u.get("run") != run:
             continue
-        if u.get("event") == "shard" and u.get("wall_s"):
+        if u.get("event") == "shard" and u.get("wall_s") and not u.get("reused_from"):
             key = (gpu_family(rates, u.get("gpu_name")) or "CPU", u["task"])
             tokens[key] += u.get("output_tokens") or 0
             wall[key] += u["wall_s"]
@@ -155,14 +155,15 @@ def project(
         for fmt in spec.formats:
             for (task, _split), td in tasks.items():
                 n = len(td.prompts) * config.k
-                budget = task_max_new_tokens(config, td)
+                budget = task_max_new_tokens(config, td, spec)
+                ctx = context_length(config, spec)
                 src = own[(own.task == task) & (own.format == fmt)]
                 if len(src):
-                    lo, hi = length_range(src, config.max_model_len, budget)
+                    lo, hi = length_range(src, ctx, budget)
                     basis = "same checkpoint"
                 else:
                     ranges = [
-                        length_range(g, config.max_model_len, budget)
+                        length_range(g, ctx, budget)
                         for _, g in pilot_samples[pilot_samples.task == task].groupby(
                             ["model_id", "revision"]
                         )

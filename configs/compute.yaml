@@ -9,7 +9,26 @@ source: "rates given by the author on 2026-12-01; not checked against Colab's pr
 # speedup: generation is between compute-bound and bandwidth-bound. Checked 2026-12-18.
 gpus:
   - {pattern: "\\bL4\\b", units_per_hour: 1.71, name: L4, bf16_dense_tflops: 121,
-     memory_bandwidth_gbs: 300, spec_source: "nvidia.com/en-us/data-center/l4 (242 TFLOPS with sparsity)"}
+     memory_bandwidth_gbs: 300, memory_gb: 24, spec_source: "nvidia.com/en-us/data-center/l4 (242 TFLOPS with sparsity)"}
   - {pattern: "A100.*40\\s*GB", units_per_hour: 5.4, name: A100 40GB, bf16_dense_tflops: 312,
-     memory_bandwidth_gbs: 1555, spec_source: "NVIDIA A100 datasheet, SXM4 40GB (624 TFLOPS with sparsity)"}
-  - {pattern: "A100.*80\\s*GB", units_per_hour: 7.5}
+     memory_bandwidth_gbs: 1555, memory_gb: 40, spec_source: "NVIDIA A100 datasheet, SXM4 40GB (624 TFLOPS with sparsity)"}
+  - {pattern: "A100.*80\\s*GB", units_per_hour: 7.5, memory_gb: 80}
+
+# The monthly allowance scripts/status.py compares the projection against (CLAUDE.md: about 100
+# Colab Pro units per month). Pass --used with the figure Colab shows: usage.jsonl logs model
+# loads and generation only, not setup, idle time or killed sessions.
+budget_units: 100
+# Throughput and output lengths status.py projects with until usage.jsonl has GPU shards of the
+# plan's own runs (D-067). From the pilot report of 2026-12-20 (OBSERVATIONS; A100-SXM4-40GB,
+# 40 prompts per task, native, Instruct-SFT and the final model): tokens_per_s pools both
+# checkpoints' output tokens over their generation hours; mean_tokens is (Instruct-SFT's mean,
+# the final model's mean plus its share at the pilot's cap run on to a 4096 window).
+prior:
+  source: "pilot report 2026-12-20, A100-SXM4-40GB, native, olmo3_7b_instruct sft + rlvr"
+  gpu: A100 40GB
+  load_overhead_min: 3.2
+  tasks:
+    humanevalplus: {tokens_per_s: 2938, mean_tokens: [204, 321]}
+    mbppplus: {tokens_per_s: 2956, mean_tokens: [115, 296]}
+    math500: {tokens_per_s: 1893, mean_tokens: [380, 1269]}
+    noveltybench: {tokens_per_s: 3182, mean_tokens: [134, 260]}

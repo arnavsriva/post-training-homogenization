@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from homog.generate.stops import first_stop
+from homog.models.registry import REASONING_FORMATS
 from homog.verify.records import EXTRACTION_FAILURES, Judgement
 
 GRADING_POLICY = "truncation-1"  # D-045; part of every verdict unit's fingerprint
@@ -32,9 +33,22 @@ class GradedText:
     truncated: bool
 
 
+def answer_region(text: str, close: str | None, opened: bool) -> str:
+    """raw_chat and reasoning_chat (D-064, D-070): the text after the last reasoning close tag.
+    Without one, the whole text, unless the input ended inside an open reasoning block: then
+    there is no answer."""
+    if close and close in text:
+        return text[text.rfind(close) + len(close) :]
+    return "" if opened else text
+
+
 def graded_text(record: Mapping[str, Any], extra_stops: Sequence[str] = ()) -> GradedText:
     text = record["text"]
     stop_cut = None
+    if record["prompt_format"] in REASONING_FORMATS:
+        text = answer_region(
+            text, record.get("reasoning_close"), record.get("reasoning_open", False)
+        )
     if record["prompt_format"] == "base_fewshot":
         hit = first_stop(text, (*record["decoding"]["stop"], *extra_stops))
         if hit is not None:
@@ -43,9 +57,11 @@ def graded_text(record: Mapping[str, Any], extra_stops: Sequence[str] = ()) -> G
 
 
 def graded_record(record: Mapping[str, Any], extra_stops: Sequence[str] = ()) -> dict[str, Any]:
-    """The record as verifiers see it: `text` cut, plus `truncated` and `stop_cut`."""
+    """The record as verifiers see it: `text` cut, plus `truncated`, `stop_cut` and
+    `output_blank` (whether the whole generated text, reasoning included, is blank)."""
     g = graded_text(record, extra_stops)
-    return {**record, "text": g.text, "truncated": g.truncated, "stop_cut": g.stop_cut}
+    return {**record, "text": g.text, "truncated": g.truncated, "stop_cut": g.stop_cut,
+            "output_blank": not record["text"].strip()}  # fmt: skip
 
 
 def apply_policy(judgement: Judgement, truncated: bool) -> Judgement:

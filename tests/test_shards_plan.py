@@ -120,7 +120,8 @@ def test_resolve_stage_refs() -> None:
     think = resolve_model(
         ModelRef(lineage="olmo3_7b_instruct", stage="sft_think_warmstart"), MODELS
     )
-    assert think.assistant_prefill == "\n</think>\n" and think.formats == ("chat",)
+    # reasoning_chat, no closed-think prefill (D-070, superseding Q-008's proposal)
+    assert think.assistant_prefill == "" and think.formats == ("reasoning_chat",)
     assert think.kind == "sft" and think.prefill_for("base_fewshot") == ""
     assert set(think.roles) == {"olmo3_7b_instruct/sft_think_warmstart", "olmo3_7b_think/sft"}
     base = resolve_model(ModelRef(lineage="tulu3_8b", stage="base"), MODELS)

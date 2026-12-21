@@ -34,6 +34,15 @@ class TimingRecord(_Strict):
     model_load_s: float
 
 
+class ReusedFrom(_Strict):
+    """Where a copied sample was generated (D-063): same model, decoder, seed and budget."""
+
+    experiment: str
+    run_fingerprint: str
+    shard: int
+    token_stats_row: int | None
+
+
 # Fields that legitimately differ between two runs of the same unit (used by the resume tests).
 VOLATILE_FIELDS = frozenset({"timing", "created_at"})
 
@@ -55,7 +64,7 @@ class GenerationRecord(_Strict):
     task: str
     split: str
     prompt_id: str
-    prompt_format: str  # chat | base_fewshot
+    prompt_format: str  # chat | base_fewshot | raw_chat
     n_shots: int  # few-shot exemplars in the input (0 for chat)
     assistant_text: str  # appended after the chat generation prompt
     input_sha256: str  # of the prompt token ids
@@ -78,6 +87,11 @@ class GenerationRecord(_Strict):
     backend: str
     library_versions: dict[str, str]
     created_at: str  # UTC, ISO 8601
+    # raw_chat only (D-064): grading reads the answer after the last `reasoning_close`; if the
+    # input ended inside an open reasoning block, there is no answer until it is closed.
+    reasoning_close: str | None = None
+    reasoning_open: bool = False
+    reused_from: ReusedFrom | None = None  # copied from another run's shard (D-063)
 
 
 def base_versions() -> dict[str, str]:

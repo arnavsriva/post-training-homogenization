@@ -38,6 +38,15 @@ lexical:
   pos_ngram_n: 6             # Shaib et al. (2024b) templates are POS n-grams with n = 6
   spacy_model: en_core_web_sm
 
+# Appendix view (D-070): lexical diversity of the whole output, reasoning block included, on
+# every task and cell (for formats without a reasoning block it is the graded text). Distinct-n
+# and the compression ratio only: self-BLEU and the POS templates are slow on reasoning traces
+# of thousands of tokens, and the embedders truncate long inputs. Records also carry
+# token_entropy, the mean renormalized top-20 entropy over the whole output (D-038).
+full_output:
+  enabled: true
+  distinct_n: [1, 2, 3]
+
 strategy:
   # Average-linkage clustering on cosine distance, merged while the average distance is at most
   # the threshold. PROVISIONAL values from hand-written examples (OBSERVATIONS 2026-12-18);

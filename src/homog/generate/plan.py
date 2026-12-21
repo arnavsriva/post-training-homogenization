@@ -27,11 +27,16 @@ class ModelSpec:
     formats: tuple[PromptFormat, ...]  # formats this experiment runs it in, in order
     assistant_prefill: str  # chat format only
     roles: tuple[str, ...]
+    label: str | None = None  # output directory name in place of the repo id (smoke, D-068)
+    display_name: str | None = None  # name in tables and figures (D-071)
+    # The experiment entry's own budgets and context length (D-070); empty / None: none.
+    max_new_tokens: tuple[tuple[str, int], ...] = ()
+    max_model_len: int | None = None
 
     @property
     def slug(self) -> str:
         """`<model>@<rev>`: what --model matches, and the output directory of the native format."""
-        return model_slug(self.model_id, self.revision)
+        return model_slug(self.label or self.model_id, self.revision)
 
     def slug_for(self, prompt_format: PromptFormat) -> str:
         """Output directory name; a non-native format gets a `~<format>` suffix."""
@@ -39,6 +44,13 @@ class ModelSpec:
 
     def prefill_for(self, prompt_format: PromptFormat) -> str:
         return self.assistant_prefill if prompt_format == "chat" else ""
+
+    def budget_for(self, task: str) -> int | None:
+        return dict(self.max_new_tokens).get(task)
+
+    @property
+    def display(self) -> str:
+        return self.display_name or self.stage
 
 
 def _series_for(ref: ModelRef, registry: ModelRegistry) -> CheckpointSeriesEntry:
@@ -81,6 +93,9 @@ def resolve_model(ref: ModelRef, registry: ModelRegistry) -> ModelSpec:
             formats=_run_formats(ref, st.prompt_format),
             assistant_prefill=st.assistant_prefill,
             roles=tuple(registry.roles(st.model_id)),
+            label=st.label,
+            display_name=st.display_name,
+            **_overrides(ref),
         )
     assert ref.checkpoint is not None
     series = _series_for(ref, registry)
@@ -97,7 +112,14 @@ def resolve_model(ref: ModelRef, registry: ModelRegistry) -> ModelSpec:
         formats=_run_formats(ref, series.prompt_format),
         assistant_prefill=series.assistant_prefill,
         roles=(f"{ref.lineage}/{series.stage}@{ref.checkpoint}",),
+        display_name=ref.checkpoint,
+        **_overrides(ref),
     )
+
+
+def _overrides(ref: ModelRef) -> dict[str, Any]:
+    budgets = tuple(sorted((ref.max_new_tokens or {}).items()))
+    return {"max_new_tokens": budgets, "max_model_len": ref.max_model_len}
 
 
 @dataclass(frozen=True)
@@ -141,17 +163,33 @@ def prompt_seed(base_seed: int, task: str, prompt_id: str, decoder: DecoderConfi
     return int(hashlib.sha256(key.encode()).hexdigest()[:8], 16) % (2**31 - 1)
 
 
-def task_max_new_tokens(config: ExperimentConfig, data: TaskData) -> int | None:
-    """A task's output budget: its own override, else the experiment's (None: up to the
-    context length)."""
+def task_max_new_tokens(
+    config: ExperimentConfig, data: TaskData, spec: ModelSpec | None = None
+) -> int | None:
+    """A unit's output budget: the model entry's for this task (D-070), else the task's
+    (D-056), else the experiment's (None: up to the context length)."""
+    own = spec.budget_for(data.task) if spec is not None else None
+    if own is not None:
+        return own
     return data.max_new_tokens if data.max_new_tokens is not None else config.max_new_tokens
 
 
+def context_length(config: ExperimentConfig, spec: ModelSpec | None = None) -> int:
+    """The model's max_model_len: its entry's (D-070), else the experiment's."""
+    if spec is not None and spec.max_model_len is not None:
+        return spec.max_model_len
+    return config.max_model_len
+
+
 def max_tokens_for(
-    prompt_len: int, config: ExperimentConfig, max_new_tokens: int | None = None
+    prompt_len: int,
+    config: ExperimentConfig,
+    max_new_tokens: int | None = None,
+    max_model_len: int | None = None,
 ) -> int:
-    """Output budget of one prompt; `max_new_tokens` (a task's override) beats the config's."""
-    room = config.max_model_len - prompt_len
+    """Output budget of one prompt; `max_new_tokens` (a model's or task's override) beats the
+    config's, and `max_model_len` (a model's) the config's context length."""
+    room = (max_model_len or config.max_model_len) - prompt_len
     if room <= 0:
         raise ValueError(f"prompt of {prompt_len} tokens leaves no room in max_model_len")
     budget = max_new_tokens if max_new_tokens is not None else config.max_new_tokens
@@ -191,8 +229,8 @@ def unit_fingerprint(
         "n_prompts": len(ids),
         "decoder": unit.decoder.model_dump(mode="json"),
         "k": config.k,
-        "max_new_tokens": task_max_new_tokens(config, unit.data),
-        "max_model_len": config.max_model_len,
+        "max_new_tokens": task_max_new_tokens(config, unit.data, spec),
+        "max_model_len": context_length(config, spec),
         "seed": config.seed,
         "shard_size": config.shard_size,
         "entropy_topk": config.entropy_topk,

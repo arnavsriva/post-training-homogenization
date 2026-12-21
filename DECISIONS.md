@@ -76,6 +76,9 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
 - Why: quantization changes the sampling distribution, the very quantity under study.
 - Update 2026-12-01: the truncation reruns of D-045 raise max_model_len above 4096 to fit a
   4096-token budget after the input. That exception needs the author's OK (D-045).
+- Update 2026-12-20 (D-070): Think-SFT and the optional Think chain run at max_model_len 5120,
+  to fit the author's MATH-500 budget of 4096 new tokens after the input. bf16, no
+  quantization, an A100.
 
 ### D-013 CPU path with Qwen/Qwen2.5-0.5B-Instruct via a transformers fallback. ADOPTED (source: brief)
 - Rejected: developing only on Colab.
@@ -224,6 +227,8 @@ Status tags: **ADOPTED** (in force), **PROPOSED** (needs author sign-off), **OPE
   a required model. How to sample it within 4096 tokens is Q-008.
 - Rejected: keeping the brief's four-stage chain. It would attribute two different SFT stages to
   one transition, and Karouzos et al. already point out the warm start.
+- Update 2026-12-20 (D-069): the evidence was re-read, and the source links (sections, PDF pages,
+  HTML anchors) are in D-069. Think-SFT now runs in RQ1's main chain, in `main.yaml`.
 
 ### D-030 Prior-work check found RQ1 already done on Olmo 3 7B. STOPPED; resolved by D-031
 - Finding: Karouzos, Tan & Aletras (2026), "Where does output diversity collapse in
@@ -1487,6 +1492,420 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - The grid on the base and Think-SFT too. That is 6 more cells, and D-059 runs RQ5 on
     Instruct-SFT, DPO and the final model only.
 
+## B11. The full experiment set and its queue (2026-12-20)
+
+### D-062 The full experiment set, contributions first: main, rl_trajectory, decoding_sweep, think, in one ordered queue. ADOPTED (the author, 2026-12-20; supersedes D-059's stage sizes and D-061's grid)
+- **Adopted** by the author on 2026-12-20, who chose "Spec, contributions first". This means the
+  spec's files, grid and sizes, with RQ3 and RQ5 moved up to run right after the Olmo core grid.
+- **Configs** (`configs/experiments/`; D-059's `core`, `rq3`, `rq5` and `replication` are
+  deleted, and are in git history at 6ba0907).
+
+  | Config | Models | Decoders | Prompts per task | Samples generated |
+  |---|---|---|---|---|
+  | `main` (run `core`) | Olmo base, SFT, DPO, final; Tulu base, SFT, DPO, final; RL-Zero-Code (code tasks), RL-Zero-Math (MATH-500) | native, deployed (RL-Zero: native) | all (1,133) | 306,576 |
+  | `rl_trajectory` | DPO (step 0), 6 RL branches (D-065), final (step 450) | native | 150 (NoveltyBench: its 100) | 52,800 (DPO and final copied, D-063) |
+  | `decoding_sweep` | Olmo final, SFT, DPO, base | `t06`, `t08`, native, `t12`, `t15_minp01` | the same 150 | 140,800 (native copied) |
+  | `think` (optional) | Think-SFT warm start (D-029), Think-SFT, Think-DPO, Think (raw_chat, D-064) | native | all | 72,512 |
+
+  - All four share seed 20261130, k = 16, `max_new_tokens: null` and `max_model_len` 4096.
+  - `main.yaml` keeps the run name `core`. It has D-059's core settings, so shards already on
+    Drive stay valid and count as done.
+- **Decoders** (`configs/decoding.yaml`). The sweep is the spec's grid: T 0.6, 0.8, 1.0 and
+  1.2 with no truncation (`t06`, `t08`, `native`, `t12`; top_p 1.0, top_k 0, min_p 0), plus
+  min_p 0.1 at T 1.5 (`t15_minp01`).
+  - `t10_minp01` and `t20_minp01` (D-061) are removed.
+  - `t06` is not `deployed`: deployed adds top_p 0.95.
+- **Queue** (`configs/queue.yaml`). Seven groups, each an experiment with optional model and
+  decoder filters, in this order:
+  1. `olmo_core_native`
+  2. `rl_trajectory`
+  3. `decoding_sweep`
+  4. `tulu_core_native`
+  5. `rlzero`
+  6. `core_deployed`
+  7. `think` (optional)
+
+  Superseded 2026-12-20 by D-069's order: both RQ1 chains and RL-Zero first, then the
+  contributions.
+  `python -m homog.jobs seed --plan configs/queue.yaml [--group G] [--prune]` puts the todo
+  list in this order. Jobs already queued keep their attempt counts. With `--prune`, queued
+  jobs the plan no longer has (D-059's `core.yaml` jobs) are dropped.
+  - A model's decoders split into a GPU generate job and a CPU copy job (D-063).
+  - Job ids carry the decoders when they are a subset, e.g.
+    `core/generate/olmo3_7b_instruct/sft@native`.
+  - A cell queued twice is an error.
+  - Each generated job gets a verify, a check (D-066) and a metrics job.
+  - In all: 146 jobs (38 generate, of which 6 are copies; 38 verify; 32 check; 38 metrics).
+- **Budget.** Projected with the pilot's A100 rates (status.py, D-067; ranges run from
+  Instruct-SFT's lengths to Instruct's):
+
+  | Group | A100 units | Cumulative |
+  |---|---|---|
+  | `olmo_core_native` | 13.6-39.2 | 13.6-39.2 |
+  | `rl_trajectory` | 9.0-21.9 | 22.6-61.1 |
+  | `decoding_sweep` | 20.6-55.0 | 43.2-116.1 |
+  | `tulu_core_native` | 13.6-39.2 | 56.8-155.3 |
+  | `rlzero` | 3.6-9.9 | 60.4-165.2 |
+  | `core_deployed` | 27.2-78.4 | 87.6-243.6 |
+  | `think` | 13.6-39.2 | 101.2-282.8 |
+
+  - The whole set does not fit the ~97 units left, at either end. The contributions (RQ3, RQ5)
+    and RQ1/RQ2 on Olmo land within 43-116 units.
+  - The queue runs in plan order, so **cuts come from the end of the plan**:
+    1. `think`;
+    2. `core_deployed` (Karouzos et al. already ran Olmo 3 at T 0.6 / top_p 0.95);
+    3. RL-Zero;
+    4. Tulu.
+
+    D-059's finer cuts (MATH-500 at 200 in replication cells, fewer sweep decoders) are not
+    applied in the configs. They stay available if the re-projection after the Olmo core
+    asks for them.
+  - D-059 cut 1 (verify and metrics on a CPU runtime) and the A100 preference stand.
+- **Rejected.**
+  - The spec's literal order (Tulu and RL-Zero before the trajectory and sweep). At the high
+    estimate the budget runs out before the contributions.
+  - Keeping D-059's sizes (4 steps x 100 prompts, the D-061 grid). The spec asks for 6 steps,
+    150 prompts and the T grid, and the author chose the spec.
+  - One experiment for everything. Each RQ keeps its own run name and prompt set, and the
+    queue plan orders the cells.
+
+### D-063 Samples another run already drew are copied, not regenerated. ADOPTED
+- **What.** An experiment's `reuse:` lists decoders to take from another experiment's run.
+  `rl_trajectory` and `decoding_sweep` take native from `main.yaml`. Copied cells:
+  - the trajectory's DPO and final;
+  - the sweep's native on all four stages.
+
+  That is 52,800 samples not regenerated.
+- **When a shard is copied.** The source unit's fingerprint must match the target's in
+  everything but prompt ids, prompt count and shard size:
+  - backend, model id, resolved SHA, prompt format, prefill, format spec, few-shot prefix hash;
+  - task, split, decoder;
+  - k, max tokens, max_model_len, seed, entropy settings and dtype.
+
+  The source's complete shards must also hold every prompt of the target shard.
+  - Per-prompt seeds depend on the base seed, task, prompt id and decoder. So the copied
+    samples were drawn with the very seeds this run would use.
+  - Otherwise the shard is generated as usual.
+- **Records.**
+  - `reused_from` gives the source experiment, run fingerprint, shard and token-stats row.
+    Per-token arrays are copied to the new rows.
+  - The usage log marks copied shards. The projection and units used skip them.
+- **Jobs.** A copied cell is its own CPU job with `--reuse-only`, after the source's generate
+  job. It never loads a model: if any shard cannot be copied, it fails and says why.
+  - Seeding checks the shared settings and, per task, that the source runs the same split and
+    output budget, and either every prompt or exactly the same selection.
+  - A plan that could not copy therefore fails at seed time, not on Colab.
+- **Rejected.**
+  - Symlinks or reading another run's directory at verify time. Every stage finds units per
+    run, and a run that points into another breaks the fingerprint guard and resumability.
+  - Regenerating. It costs roughly what the six trajectory branches cost, for samples that
+    already exist.
+  - Copying record by record without a fingerprint check. It would silently mix settings.
+
+### D-064 `raw_chat`: the raw task text in the checkpoint's own template, graded after its reasoning (RL-Zero and the Think chain). ADOPTED (the author's Q-011 choice, 2026-12-20)
+- **Adopted.** The author chose "Own domain, own template" for RL-Zero (Q-011 option a).
+- **Format.**
+  - The task's text is the only user message, rendered by the checkpoint's own chat
+    template: no instruction, prefill or response prefix, and no stop strings besides EOS.
+    `configs/prompts.yaml` has `raw_chat: {user: "{prompt}"}` per task.
+  - Records store `reasoning_close` (`</think>`) and `reasoning_open`, which is whether the
+    rendered input ends inside an open `<think>` block.
+- **Grading.**
+  - The answer region is the text after the last `</think>`. If the input opened a block and
+    the model never closed it, the sample has no answer: `truncated_no_answer` if cut
+    (D-045), else an extraction failure.
+  - Math gets one more extraction rule, for raw_chat only: the last complete `Answer: ...`
+    line. RL-Zero-Math's template asks for that format. Boxed answers still come first.
+  - Code is extracted as for chat.
+  - Chat and base formats grade exactly as before, so the verifier version is unchanged.
+- **Who.** A model entry's `tasks:` limits it to some of the experiment's tasks.
+  - RL-Zero-Code on HumanEval+ and MBPP+.
+  - RL-Zero-Math on MATH-500.
+  - Think-SFT, Think-DPO and Think on all four tasks: their templates open `<think>`, where
+    the chat format's code prefix would land. Superseded 2026-12-20 for the Think chain by
+    D-070's `reasoning_chat` (the chat instruction, no prefix); RL-Zero keeps raw_chat.
+- **Inputs, seen with `scripts/preview_inputs.py` on 2026-12-20.**
+  - RL-Zero-Code: its default system prompt, the raw task, then
+    `<|im_start|>assistant\n<think>`.
+  - RL-Zero-Math: its "Solve the following math problem step by step ... Answer:" wrapper
+    around the raw problem.
+  - Think-SFT: its own system prompt, then `<think>`.
+  - The preview now honours `tasks:`.
+- **Caveats.**
+  - RL-Zero and the Think chain see other prompts than the Instruct chain, so a comparison
+    across them changes the format too (as for base models, Q-002).
+  - The Think chain will often hit 4096 tokens (Q-008). Truncation is reported per cell.
+- **Rejected.**
+  - Dropping RL-Zero (Q-011 b).
+  - RL-Zero on all four tasks: RL-Zero-Math's wrapper turns code and stories into "math
+    problems".
+  - Closing the think block for RL-Zero as for the Think-SFT warm start. RL-Zero was trained
+    to reason from base, so closing it measures a mode it was never trained in.
+
+### D-065 RQ3's six branches: step_050, 150, 200, 250, 300 and 400, run farthest-first. ADOPTED
+- **Why.**
+  - Branches exist every 50 steps (`step_050` .. `step_400`; `main` = step 450, D-019,
+    snapshot in section D). The spec writes `step_XXXX`, but the Hub names have 3 digits.
+  - Six even points in 0..450 are 64, 129, 193, 257, 321 and 386. The nearest branches are 050,
+    150, 200, 250, 300 and 400.
+  - With DPO as step 0 and the final model as 450, the curve has 8 points.
+  - The six resolve on the Hub: `generate --dry-run` gave SHAs matching section D, e.g.
+    step_050 = 79da5cf97ea7.
+- **Order.** 250, 150, 400, 050, 300, 200. Each next branch splits the widest gap, so a cut
+  at any point leaves the most even curve.
+- **Rejected.** Front-loading early steps (050, 100, 150, ...) on the guess that early RL moves
+  fastest. The spec asks for even spacing, and the farthest-first order reaches 050 fourth.
+
+### D-066 Sanity checks after each model stop a lineage on a likely prompt-format bug. ADOPTED (thresholds PROVISIONAL)
+- **What.** `python -m homog.checks --config X --model L/S [--decoding D]` runs as a CPU job
+  after each generated model's verify. Copies are not checked again: their source's check
+  covers them.
+  - It reports, per task x decoder:
+    - the empty-output rate (blank after grading);
+    - the truncated rate;
+    - the extraction-failure rate;
+    - pass@1, and pass@k where the card reports k, with a 95% bootstrap CI over prompts.
+  - It writes `<output_root>/checks/<run>/<model>.json`.
+- **References** (`configs/checks.yaml`, keyed by model id and pinned revision). The numbers
+  are read from each card at that revision.
+  - Exact:
+    - Olmo Instruct SFT, DPO and final on HumanEval+ and MBPP+;
+    - Tulu SFT, DPO and final on HumanEval+ pass@10.
+  - Loose:
+    - Olmo Instruct's "MATH" row (whether it is MATH-500 is UNVERIFIED);
+    - Olmo base's HumanEval and MBPP (not the plus versions);
+    - Tulu's MATH "4 shot CoT, Flex".
+  - None: Llama 3.1 base (its card's code and math rows are for the instruct model), RL-Zero
+    (no table), the Think chain (long reasoning, Q-008) and the RL steps.
+- **Rules.**
+  - pass@k warns when |ours - card| > 0.05 (loose: 0.10). It stops when the CI's upper end
+    is more than 0.15 below the card (loose: 0.25).
+  - Empty or extraction-failure rates of 50% or more stop. Lower warning levels: 2% empty,
+    5% truncated, 5% extraction failures.
+  - A cell with fewer than 20 prompts (a `--limit` run) never stops.
+  - Calibration on the pilot: native Instruct-SFT HumanEval+ 0.589 against the card's 0.698
+    would warn and not stop. The other pilot cells would pass. The cards do not state their
+    decoding, and they recommend T 0.6 / top_p 0.95, while native is T 1.0.
+- **Stop.**
+  - The check exits 3. The runner then:
+    - marks the check done;
+    - records the stop in `queue/stops.yaml` (lineage, check job, time, reasons);
+    - prints a loud message;
+    - holds the lineage's generation jobs not yet started. Verify, check and metrics still
+      run.
+  - `python -m homog.jobs unstop LINEAGE` releases it. The lineage is the registry's:
+    `olmo3_7b_instruct` covers the Olmo chain, the RL steps and the sweep.
+  - The GPU session can run ahead of the CPU checks, and a stop holds only jobs not yet
+    started. Run `cpu_stage.ipynb` alongside the GPU session.
+- **Rejected.**
+  - A fixed pass@1 floor: base models and RL-Zero vary too much.
+  - Stopping the whole queue: one lineage's format bug says nothing about the others.
+  - Checking at the deployed decoder only: native runs first, and the first model should
+    catch the bug.
+
+### D-067 `scripts/status.py` shows the budget: jobs, units used, the projection, and a loud warning. ADOPTED
+- **What.** `python scripts/status.py [--plan configs/queue.yaml] [--used U] [--budget B]
+  [--gpu NAME]` (`homog.analysis.budget`) prints, per plan group:
+  - generate jobs done/total, CPU jobs done/total, samples left;
+  - projected units per GPU (A100 first, the reference: Q-007, D-059);
+  - cumulative units on the reference GPU, and whether the group fits.
+
+  Then units used, the budget left (`compute.yaml` `budget_units: 100`) and the projection for
+  what is left. A banner of `!` marks when the projection may exceed the budget, naming the
+  group where it runs out at the high and the low estimate. `--config X.yaml` adds D-045's
+  truncation view as before.
+- **Units used.** Model loads plus generated shards from `usage.jsonl`: a lower bound, since
+  setup and idle time are not logged. `--used` takes Colab's own figure instead.
+- **Projection.**
+  - Throughput per task comes from this Drive's own generated shards, else the pilot prior
+    in `compute.yaml` (A100, per task). It is scaled to other GPUs by spec ratios.
+  - Sample lengths come from the same model, task and decoder if measured; else the same
+    checkpoint at another decoder; else the prior's SFT-to-RLVR range, widened by other
+    measured checkpoints.
+  - Samples left come from the manifests. Each job adds one load (3.2 min, the pilot's).
+  - CPU jobs are not priced: the CPU runtime's rate is unknown (D-059 open).
+- **Rejected.** A fixed number of units per sample: lengths differ 2-3x between checkpoints
+  (the pilot).
+
+### D-068 A CPU smoke copy of the whole queue. ADOPTED
+- **What.** `python -m homog.jobs smoke --plan configs/queue.yaml --dir outputs/smoke_queue
+  --limit 2` writes a CPU copy of every config to `<dir>/configs/`, then seeds its queue in
+  `<dir>/out/queue`. `python -m homog.jobs --output-root <dir>/out run --resource cpu` then runs
+  all 146 jobs.
+  - Every stage is `Qwen/Qwen2.5-0.5B-Instruct` at its pinned revision, with
+    `label: smoke-<lineage>-<stage>` (new on `StageEntry`) so outputs stay apart.
+  - Formats, prefills and RL steps are kept.
+  - The backend is transformers, on CPU in float32, with 48 new tokens.
+  - Subsets and per-task budgets are dropped. With `--limit 2` a subset's first 2 prompts
+    differ from the full task's, so the copies would find nothing (seen in the first
+    attempt).
+- **Covers.** Plan order, dependencies, copies, verify, checks, stops and metrics, end to end.
+  - **Does not cover:**
+    - the real templates (preview_inputs does);
+    - vLLM;
+    - real throughput;
+    - an open `<think>` block: Qwen's template opens none, and the unit tests cover it.
+- **Rejected.**
+  - A plan dry run only: it runs no job.
+  - The fake executor only: the tests already do that, and the acceptance asks for a real run.
+
+## B12. Think-SFT in RQ1's main chain (2026-12-20)
+
+### D-069 Think-SFT is a stage of RQ1's main chain; the queue runs both RQ1 chains first. ADOPTED (the author, 2026-12-20; supersedes D-062's order and Q-008's proposal)
+- **The author's decision**, 2026-12-20, answering "Where should the Think-SFT warm start run?"
+  with neither option offered: "Think-SFT is a stage of RQ1's main chain, so move it into the
+  paper-critical block."
+- **Evidence for the warm start** (D-029), re-read on 2026-12-20:
+  - Olmo 3 technical report, Team Olmo, arXiv 2512.13961v2 (revised 14 Apr 2026). Sec. 5.2.2
+    "Curating Dolci Instruct SFT", paragraph "Starting from Olmo 3 Think SFT" (PDF p. 57): the
+    SFT stage of Olmo 3 Instruct is trained starting from the Olmo 3 Think SFT model, as in its
+    Figure 2, to give it a "warm-start".
+    <https://arxiv.org/html/2512.13961v2#S5.SS2.SSS2.Px3>
+  - The same report, Sec. 5.5 key findings, "Starting from the Olmo 3 Think SFT is helpful"
+    (PDF p. 61). It adds that Instruct SFT checkpoints give succinct answers with no remnants
+    of thinking traces. <https://arxiv.org/html/2512.13961v2#S5.SS5.SSS0.Px1>
+  - Karouzos, Tan & Aletras, arXiv 2604.16027 (v1, 17 Apr 2026), Sec. 3.1 "Models and training
+    lineages": Instruct's SFT initializes from Think-SFT. <https://arxiv.org/html/2604.16027#S3.SS1>
+  - Conflict, unchanged: the Hub card metadata of `allenai/Olmo-3-7B-Instruct-SFT` gives
+    `base_model: allenai/Olmo-3-1025-7B`.
+- **RQ1's Olmo chain has 5 stages**: base -> Think-SFT -> Instruct-SFT -> Instruct-DPO ->
+  Instruct, native decoding. Its SFT step splits into two transitions, base -> Think-SFT and
+  Think-SFT -> Instruct-SFT (D-071). `models.yaml` records the order as `chain:`.
+- **Think-SFT runs in `main.yaml`** (run `core`), native only, on the core tasks. It gets no
+  deployed or sweep pass unless budget is left at the end; that pass would add `deployed` to
+  its `decoders:` in `main.yaml`. Its handling is D-070.
+- **Queue order** (`configs/queue.yaml`):
+  1. `olmo_core_native`: base, Think-SFT, Instruct-SFT, Instruct-DPO, Instruct;
+  2. `tulu_core_native`;
+  3. `rlzero`;
+  4. `rl_trajectory`;
+  5. `decoding_sweep`;
+  6. `core_deployed` (without Think-SFT);
+  7. `think` (optional): the Think chain's Think-DPO and Think only (D-070).
+- **Budget after reordering** (status.py, pilot prior, A100 40GB; reasoning cells priced from
+  the prior's high end to their cap, D-070):
+
+  | Group | A100 units | Cumulative | L4 units |
+  |---|---|---|---|
+  | `olmo_core_native` | 23.4-81.8 | 23.4-81.8 | 20.3-105.5 |
+  | `tulu_core_native` | 13.6-39.2 | 37.0-121.0 | 10.5-62.8 |
+  | `rlzero` | 9.9-54.2 | 46.9-175.3 | 7.8-88.2 |
+  | `rl_trajectory` | 9.0-21.9 | 55.9-197.2 | 6.5-33.7 |
+  | `decoding_sweep` | 20.6-55.0 | 76.5-252.1 | 16.2-88.7 |
+  | `core_deployed` | 27.2-78.4 | 103.7-330.6 | 21.1-125.7 |
+  | `think` (optional) | 19.6-85.2 | 123.3-415.8 | 19.6-85.2 (on A100) |
+
+  - Think-SFT alone is about 9.8-42.6 of `olmo_core_native` (from the prior's lengths up to
+    every sample at its cap, at MATH-500's throughput).
+  - `rlzero` rose from 3.6-9.9 (D-062) because RL-Zero's raw_chat cells are now also priced
+    as reasoning cells. Nothing measures their lengths yet.
+  - Against the 100 units: at the high estimate the budget runs out inside `tulu_core_native`;
+    at the low estimate everything through `decoding_sweep` fits (76.5) and `core_deployed`
+    does not. With this order, RQ3 and RQ5 (the contributions, D-031) come after Tulu and
+    RL-Zero, so at the high estimate they do not fit this month's units. The first Think-SFT
+    shards will replace the cap-based range with measured lengths.
+- **Rejected.**
+  - Think-SFT in the optional `think` group (D-062): RQ1's chain would be incomplete unless
+    budget remained.
+  - A Think-SFT pass with the think block closed at once (Q-008's proposal, implemented
+    2026-11-30): it measures a format the checkpoint was not trained to answer in, not the warm
+    start Instruct-SFT is trained from.
+  - Keeping D-062's order (the contributions right after the Olmo core): the author put both
+    RQ1 chains and RL-Zero first.
+
+### D-070 Think-SFT reasons in a think block: `reasoning_chat`, own budgets and context, an A100, graded after `</think>`. ADOPTED (the author's handling, 2026-12-20)
+- **Format `reasoning_chat`** (new; `PromptFormat`). It is the chat format's user message (the
+  same instruction as Instruct-SFT/DPO/final) through the checkpoint's own template. It has no
+  assistant prefix, because the code prefix would land inside the reasoning, and no stop
+  strings, because they could fire inside it. Grading reads the text after the last
+  `</think>`, like raw_chat (D-064).
+  - Rendered with `scripts/preview_inputs.py` on 2026-12-20 (OBSERVATIONS). Think-SFT's
+    template injects its default system prompt, and the generation prompt ends in `<think>`,
+    so every input opens a reasoning block. A sample with no `</think>` therefore has no
+    answer.
+  - The closed-think prefill (`assistant_prefill: "\n</think>\n"`, Q-008) is removed.
+- **Budgets** (`main.yaml`, new `ModelRef` fields; the model's own budget beats the task's and
+  the experiment's):
+  - `max_new_tokens`: MATH-500 4096; HumanEval+, MBPP+ and NoveltyBench 2048.
+  - `max_model_len: 5120`. A 4096-token budget after MATH-500's longest input (827 tokens)
+    needs 4,923 tokens of context. This is above D-012's 4096 for this model; it follows from
+    the author's instruction of math 4096 new tokens.
+  - Asymmetry to report: the other chat stages' code and open-ended budget is the context left
+    after the input (up to about 3,990 tokens), so Think-SFT's 2048 is lower there.
+  - The unit fingerprint records both numbers, so changing them later re-plans the cells
+    instead of mixing budgets.
+  - Truncation reruns (D-045) drop the model's own budgets and use the rerun budget.
+- **A100** (`min_gpu_memory_gb: 32` on the model entry; new `Job` field). Olmo 3 7B needs
+  512 KiB of KV cache per token, and an L4 holds about 11k tokens after the weights (Q-007),
+  about two sequences at 5,120 tokens. An L4 session therefore leaves Think-SFT's generation
+  job for an A100 session and runs the other jobs ("left for a larger GPU"). Its verify,
+  check and metrics jobs wait for it as usual.
+- **Truncation** (Q-001, D-045) is recorded per cell, as for every model. A sample cut inside
+  the reasoning fails as `truncated_no_answer`, not as an extraction failure. The checks
+  (D-066) report it as `in reasoning`, and count it as truncated, not empty. Empty now means
+  "generated nothing, or finished with a blank answer", so long traces cannot stop the Olmo
+  lineage.
+- **Metrics** (`METRICS_VERSION` metrics-2; existing metric shards need `--recompute`):
+  - Answer-level metrics (semantic, lexical, partition, strategy) read the text after
+    `</think>`, as already done for raw_chat.
+  - `token_entropy` is the mean over samples of each sample's mean renormalized top-20
+    entropy (D-038). It covers the whole generated output, reasoning included, because the
+    engine records it per generated token.
+  - The appendix view that includes the reasoning: `full_distinct_1/2/3` and
+    `full_compression_ratio` on the whole output, for every cell. Formats without a reasoning
+    block use their graded text, so every stage of the chain is comparable. Settings are in
+    `configs/metrics.yaml` `full_output`.
+  - Not in the full view: self-BLEU and the POS templates, which are slow on traces of
+    thousands of tokens, and embeddings, which the embedders truncate (D-047).
+- **Projection** (D-067): a reasoning cell (raw_chat or reasoning_chat) that is not yet measured
+  is priced from the prior's high length to its cap, at the slowest task's rate. A job that
+  needs more memory than a GPU has is priced on the smallest projected GPU with enough, in
+  that GPU's column too (`compute.yaml` gains `memory_gb`).
+- **The Think chain** (optional `think.yaml`) moves from raw_chat (D-064) to reasoning_chat,
+  with the same budgets, context and A100 rule. Its Think-SFT is not sampled again: the chain's
+  analysis reads core's warm-start samples, which have the same checkpoint, format, decoder,
+  budgets and seed. RL-Zero keeps raw_chat (D-064).
+- **Rejected.**
+  - raw_chat for Think-SFT: it would drop the instruction (boxed answer, markdown code block)
+    that the other chat stages get, and add a format change to the base -> Think-SFT ->
+    Instruct-SFT transitions.
+  - Letting Think-SFT reason to its own 32,768-token limit (generation_config.json): beyond the
+    budget and the KV cache.
+  - Keeping 4096 context with math at 4096 new tokens: it does not fit any input.
+  - Counting reasoning-truncated samples as empty: the check would stop the lineage for
+    expected long traces.
+
+### D-071 RQ1 analysis and figure: per-stage values and per-transition changes, 5 stages for Olmo. ADOPTED
+- **What.** `homog.analysis.rq1` and `scripts/rq1_report.py --config configs/experiments/main.yaml
+  [--config configs/experiments/think.yaml] [--decoder native] [--figure-metric M ...]`. There
+  was no RQ1 analysis or figure before this.
+  - For each lineage's `chain:` (`models.yaml`), domain and metric, it gives the raw and
+    length-controlled value per stage (D-051) and the change at each transition, each with a
+    95% paired bootstrap CI over prompts. It also gives each transition's share of the chain's
+    whole change.
+  - Olmo: base -> Think-SFT, Think-SFT -> Instruct-SFT, Instruct-SFT -> DPO, DPO -> Instruct.
+    Tulu: base -> SFT -> DPO -> RLVR.
+  - Domains pool their tasks (code = HumanEval+ and MBPP+), and prompts are paired across all
+    stages of a chain.
+  - A stage with no records yet is left out, and the transition across it is labelled
+    `skipped`; it is never interpolated.
+  - Outputs: `<output_root>/analysis/rq1/<decoder>/rq1_levels.csv`, `rq1_transitions.csv`,
+    `rq1_<metric>.pdf` and `.png` (`analysis` is now a reserved run name).
+- **Figure** (`homog.analysis.rq1_figure`). There is one column per domain.
+  - Top row: each lineage per stage, with stages aligned by role (Base, Think-SFT warm start,
+    SFT, DPO, RLVR).
+  - Bottom row: the change at each kind of transition, with Tulu's single Base -> SFT step
+    beside Olmo's two halves of it.
+  - Static image, colors from the first categorical slots of the reference palette.
+  - New pinned dependency: `matplotlib==3.11.2` (`requirements.txt`), imported only by the
+    figure.
+- **Records** are matched to stages by lineage and stage label, then by checkpoint. So the
+  Think chain finds Think-SFT in core, and the CPU smoke (one tiny model for every stage) keeps
+  stages apart.
+- **Rejected.**
+  - Per-task panels only: RQ1 is per domain. `summarize_metrics.py` still prints per task.
+  - Unpaired per-stage means: a transition's CI must come from the same prompts on both sides.
+
 ## C. Open questions that need the author (2026-11-28)
 
 - **Q-001 Truncation at 4096 tokens.** Olmo 3 Instruct ships `max_new_tokens` 32768 and the
@@ -1573,6 +1992,16 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
     helpful function-calling AI assistant...". The Think-SFT -> Instruct-SFT transition
     therefore also changes the system prompt. Options: keep each checkpoint's own default (as
     now), or pass one fixed system prompt to all chat checkpoints.
+  - Update 2026-12-20 (D-062, D-064): the warm start (think block closed) is in the optional
+    `think.yaml`, last in the queue, so RQ1's base -> Think-SFT -> Instruct-SFT transition runs
+    only if budget remains. The Think chain (Think-SFT -> Think-DPO -> Think) also runs there,
+    reasoning in its own template within 4096 tokens (raw_chat). Expect much truncation; the
+    sanity checks and status.py report the rate. The 4096 limit itself is unchanged.
+  - **Resolved 2026-12-20 by the author (D-069, D-070).** Think-SFT is a stage of RQ1's main
+    chain, in `main.yaml`, and it reasons. It runs in reasoning_chat with 4096 new tokens on
+    MATH-500 and 2048 elsewhere, max_model_len 5120, on an A100. It is graded after
+    `</think>`. The closed-think prefill is removed. The system-prompt caveat above still
+    holds for Think-SFT -> Instruct-SFT.
 - **Q-009 Run order under the budget (PROPOSED, 2026-11-28, D-031).**
   - Measure first: a CPU smoke run, then one Colab run of Olmo-3-7B-Instruct on a prompt subset
     to replace Q-006's assumed throughput.
@@ -1596,13 +2025,17 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
     Olmo, RQ3, RQ5, then the replication cells, which follows this list's principle. D-059
     also gives the cut order. RQ3's 8 steps with both decoders on all prompts would cost
     112-152 units alone, so D-059 runs 4 steps, native, on 100 prompts.
+  - Update 2026-12-20 (D-062, ADOPTED): the author chose the full experiment set with the
+    contributions first. `configs/queue.yaml` orders it: Olmo core native, RL trajectory,
+    decoding sweep, Tulu core native, RL-Zero, the deployed decoder, then Think (optional).
+    The whole set projects at 101-283 A100 units, so the end of the plan is cut as needed.
 - **Q-010 Tulu 3 and the BOS token (added 2026-11-30).** Tulu 3's chat template has no
   `bos_token`, so its chat inputs start without `<|begin_of_text|>`. Our tokenization matches
   transformers' own `apply_chat_template(tokenize=True)` exactly, but whether Tulu was *trained*
   with a BOS token is UNVERIFIED; its model card does not mention BOS. The Llama-3.1-8B base,
   in plain format, does get BOS from its tokenizer. Check open-instruct's training
   tokenization before the Tulu runs.
-- **Q-011 RL-Zero prompting (added 2026-11-30; blocks the RL-Zero runs).** Neither RL-Zero
+- **Q-011 RL-Zero prompting (added 2026-11-30). RESOLVED 2026-12-20 by D-064 (option a).** Neither RL-Zero
   model can take our shared chat formats as they are. Seen with `scripts/preview_inputs.py`:
   - `Olmo-3-7B-RL-Zero-Math`'s "chat template" is a plain math wrapper, with no chat markers.
     It wraps any user text in "Solve the following math problem step by step... Answer:

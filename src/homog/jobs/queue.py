@@ -27,12 +27,13 @@ from pydantic import BaseModel, ConfigDict
 
 from homog.generate.shards import write_bytes_atomic
 
-JobKind = Literal["generate", "verify", "metrics"]
+JobKind = Literal["generate", "verify", "metrics", "check"]
 Resource = Literal["gpu", "cpu"]  # gpu: needs a GPU; cpu: runs anywhere
 
 TODO_FILE = "jobs_todo.yaml"
 DONE_FILE = "jobs_done.yaml"
 FAILED_FILE = "jobs_failed.yaml"
+STOPS_FILE = "stops.yaml"  # lineages a sanity check stopped (D-066)
 LOCK_FILE = ".lock"
 LOCK_STALE_S = 120.0  # a lock older than this was left by a dead process
 HEADER = (
@@ -57,6 +58,17 @@ class Job(_Strict):
     resource: Resource
     large_model: bool = False  # a 7-8B checkpoint: needs a bf16 GPU with room (homog.jobs.gpu)
     after: tuple[str, ...] = ()  # job ids that must be done first
+    decoders: tuple[str, ...] | None = None  # only these decoders (--decoding); None: all
+    limit: int | None = None  # --limit: first N prompts per task (the CPU smoke queue, D-068)
+    reuse_only: bool = False  # copy another run's shards; never load the model (D-063)
+    group: str | None = None  # the queue plan group that queued it (D-062)
+    # The smallest GPU memory (GB) it may run on (a model entry's min_gpu_memory_gb, D-070):
+    # smaller GPUs leave it for a larger one and run the other jobs.
+    min_gpu_memory_gb: float | None = None
+
+    @property
+    def lineage(self) -> str:
+        return self.model.split("/", 1)[0]
 
     def as_job(self) -> Job:
         return Job.model_validate(self.model_dump(include=set(Job.model_fields)))
@@ -88,6 +100,15 @@ class DoneEntry(Job):
 class FailedEntry(Job):
     attempts: int
     error: ErrorInfo
+
+
+class StopEntry(_Strict):
+    """A lineage whose later generation jobs are held after a failed sanity check (D-066)."""
+
+    lineage: str
+    by: str  # the check job
+    time: str
+    reasons: list[str] = []
 
 
 class QueueState(_Strict):
@@ -219,6 +240,55 @@ class JobQueue:
                 known.add(job.id)
                 added.append(job)
         return added
+
+    def seed_ordered(self, jobs: Sequence[Job], prune: bool = False) -> tuple[list[Job], list[str]]:
+        """Seed a queue plan (D-062): todo becomes the plan's jobs in plan order (queued ones
+        keep their attempt counts and take the plan's fields), then todo jobs the plan does not
+        list, unless `prune` drops them. Done and failed jobs are left alone. Idempotent.
+        Returns the jobs added and the ids of todo jobs outside the plan."""
+        added: list[Job] = []
+        with self.transaction() as state:
+            settled = state.done_ids() | state.failed_ids()
+            queued = {e.id: e for e in state.todo}
+            ids = {j.id for j in jobs}
+            todo: list[TodoEntry] = []
+            for job in jobs:
+                if job.id in settled:
+                    continue
+                old = queued.get(job.id)
+                if old is None:
+                    added.append(job)
+                    todo.append(TodoEntry(**job.model_dump()))
+                else:
+                    todo.append(TodoEntry(**job.model_dump(), attempts=old.attempts,
+                                          last_error=old.last_error))  # fmt: skip
+            outside = [e for e in state.todo if e.id not in ids]
+            state.todo = todo if prune else [*todo, *outside]
+        return added, [e.id for e in outside]
+
+    # -- lineage stops (D-066) -----------------------------------------------------------------
+
+    def stops(self) -> list[StopEntry]:
+        return [StopEntry.model_validate(d) for d in self._read(STOPS_FILE)]
+
+    def _write_stops(self, stops: Sequence[StopEntry]) -> None:
+        rows = [s.model_dump(mode="json") for s in stops]
+        body = yaml.safe_dump(rows, sort_keys=False, width=100, allow_unicode=True) if rows else ""
+        head = "# Lineages held by a failed sanity check (D-066); `python -m homog.jobs unstop`.\n"
+        write_bytes_atomic(self.dir / STOPS_FILE, (head + body).encode("utf-8"))
+
+    def add_stop(self, stop: StopEntry) -> None:
+        with self._lock():
+            others = [s for s in self.stops() if s.lineage != stop.lineage]
+            self._write_stops([*others, stop])
+
+    def remove_stop(self, lineage: str) -> StopEntry | None:
+        with self._lock():
+            stops = self.stops()
+            gone = next((s for s in stops if s.lineage == lineage), None)
+            if gone is not None:
+                self._write_stops([s for s in stops if s.lineage != lineage])
+            return gone
 
     def mark_done(self, job: Job, wall_s: float, host: str, gpu: str | None) -> None:
         """Move a job that exited cleanly to done. It need not still be in todo (a lost update

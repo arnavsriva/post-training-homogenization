@@ -1,0 +1,29 @@
+# Think chain (optional, last in configs/queue.yaml; D-062, D-069). Every prompt, k = 16, native.
+# Think-SFT -> Think-DPO -> Think, reasoning in a <think> block: the chat format's instruction
+# with no assistant prefix or stop strings, graded after </think> (reasoning_chat, D-070), with
+# Think-SFT's budgets, context length and A100 requirement. Think-SFT itself is in main.yaml
+# (run `core`): it is the Instruct chain's warm start, and the Think chain's analysis reads its
+# samples there (same checkpoint, format, decoder, budgets and seed).
+name: think
+backend: vllm
+seed: 20261130
+k: 16
+max_new_tokens: null
+max_model_len: 4096
+shard_size: 50
+entropy_topk: 20
+entropy_threshold: 1.0
+decoders: [native]
+models:
+  - {lineage: olmo3_7b_think, stage: dpo,
+     max_new_tokens: {humanevalplus: 2048, mbppplus: 2048, math500: 4096, noveltybench: 2048},
+     max_model_len: 5120, min_gpu_memory_gb: 32}
+  - {lineage: olmo3_7b_think, stage: rlvr,
+     max_new_tokens: {humanevalplus: 2048, mbppplus: 2048, math500: 4096, noveltybench: 2048},
+     max_model_len: 5120, min_gpu_memory_gb: 32}
+tasks:
+  - {task: humanevalplus}
+  - {task: mbppplus}
+  - {task: math500}
+  - {task: noveltybench, split: curated}
+vllm: {gpu_memory_utilization: 0.90, enforce_eager: false}

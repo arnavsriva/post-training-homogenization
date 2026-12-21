@@ -49,7 +49,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"stop_token_ids: {list(encoder.stop_token_ids)}",
                 "",
             ]
-            for td in tasks.values():
+            own = set(config.tasks_for(ref))  # a model can run a subset of the tasks
+            for td in (t for t in tasks.values() if t.task in own):
                 enc = encode_inputs(spec, fmt, encoder, regs, td, config)
                 longest = max(enc.values(), key=lambda e: len(e.token_ids))
                 lines.append(

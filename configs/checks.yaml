@@ -1,0 +1,56 @@
+# Sanity checks after each model (D-066; python -m homog.checks, a CPU job after each verify).
+# Per task x decoder: empty, truncated and extraction-failure rates, and pass@k against the
+# model card where the card reports the same checkpoint on a comparable benchmark. A big gap
+# below the card usually means a prompt-format bug: the check then stops the lineage (the
+# queue holds its later generation jobs until `python -m homog.jobs unstop LINEAGE`).
+#
+# pass@k rule: warn when |ours - card| > gap_warn ("within a few points"); stop when the upper
+# end of our 95% bootstrap CI over prompts is more than gap_stop below the card. `loose`
+# references (another benchmark variant or eval protocol) use the loose thresholds. The cards
+# do not state their decoding, so our native decoder (T 1.0) can sit a few points below them;
+# the pilot's native Instruct-SFT was 0.589 on HumanEval+ against the card's 0.698 (40 prompts,
+# OBSERVATIONS 2026-12-20), a warning, not a stop. A run with fewer than min_prompts_to_stop
+# prompts per cell (a --limit run) never stops a lineage.
+thresholds:
+  gap_warn: 0.05
+  gap_stop: 0.15
+  loose_gap_warn: 0.10
+  loose_gap_stop: 0.25
+  empty_warn: 0.02
+  empty_stop: 0.50
+  truncated_warn: 0.05  # D-045's flag rate
+  extraction_warn: 0.05
+  extraction_stop: 0.50
+  min_prompts_to_stop: 20
+  n_bootstrap: 2000
+
+# Numbers read from each checkpoint's README.md at its pinned revision on 2026-12-20. Values are
+# the cards' percentages / 100.
+# - Olmo 3 Instruct SFT, DPO and final: the "Skill / Benchmark" table, which all three cards
+#   repeat. Its math row is labelled "MATH"; the card does not say whether that is MATH-500
+#   (UNVERIFIED), so it is a loose reference.
+# - Olmo 3 base: the base evaluation table reports HumanEval and MBPP, not the stricter plus
+#   versions, so both are loose.
+# - Tulu 3 SFT, DPO and final: the 8B table reports HumanEval+ as pass@10 (compared with our
+#   pass@10 from 16 samples) and MATH as "4 shot CoT, Flex" on MATH, not MATH-500 (loose).
+# - No comparable numbers: Llama 3.1 8B base (its card's code and math rows are for the
+#   instruction-tuned model), the RL-Zero cards (no evaluation table), the Olmo 3 Think chain
+#   (reasoning far past our 4096-token window, Q-008) and the RL step branches.
+references:
+  - {model_id: allenai/Olmo-3-7B-Instruct-SFT, revision: e1452fc572d51966ff4aaeb25118b891eb93e549, task: humanevalplus, k: 1, value: 0.698, match: exact, card_row: HumanEvalPlus, card_column: Olmo 3 Instruct 7B SFT}
+  - {model_id: allenai/Olmo-3-7B-Instruct-SFT, revision: e1452fc572d51966ff4aaeb25118b891eb93e549, task: mbppplus, k: 1, value: 0.565, match: exact, card_row: MBPP+, card_column: Olmo 3 Instruct 7B SFT}
+  - {model_id: allenai/Olmo-3-7B-Instruct-SFT, revision: e1452fc572d51966ff4aaeb25118b891eb93e549, task: math500, k: 1, value: 0.651, match: loose, card_row: MATH, card_column: Olmo 3 Instruct 7B SFT}
+  - {model_id: allenai/Olmo-3-7B-Instruct-DPO, revision: b33130b7de49f0c2553b5c2b3bc8409ff3e627d1, task: humanevalplus, k: 1, value: 0.729, match: exact, card_row: HumanEvalPlus, card_column: Olmo 3 Instruct 7B DPO}
+  - {model_id: allenai/Olmo-3-7B-Instruct-DPO, revision: b33130b7de49f0c2553b5c2b3bc8409ff3e627d1, task: mbppplus, k: 1, value: 0.559, match: exact, card_row: MBPP+, card_column: Olmo 3 Instruct 7B DPO}
+  - {model_id: allenai/Olmo-3-7B-Instruct-DPO, revision: b33130b7de49f0c2553b5c2b3bc8409ff3e627d1, task: math500, k: 1, value: 0.796, match: loose, card_row: MATH, card_column: Olmo 3 Instruct 7B DPO}
+  - {model_id: allenai/Olmo-3-7B-Instruct, revision: 6e5971d9eba42665f5bd5a0fcf047f299ce1dccc, task: humanevalplus, k: 1, value: 0.772, match: exact, card_row: HumanEvalPlus, card_column: Olmo3 Instruct 7B}
+  - {model_id: allenai/Olmo-3-7B-Instruct, revision: 6e5971d9eba42665f5bd5a0fcf047f299ce1dccc, task: mbppplus, k: 1, value: 0.602, match: exact, card_row: MBPP+, card_column: Olmo3 Instruct 7B}
+  - {model_id: allenai/Olmo-3-7B-Instruct, revision: 6e5971d9eba42665f5bd5a0fcf047f299ce1dccc, task: math500, k: 1, value: 0.873, match: loose, card_row: MATH, card_column: Olmo3 Instruct 7B}
+  - {model_id: allenai/Olmo-3-1025-7B, revision: a81bae42db3975be1671e27b9c9a56da1a9f980f, task: humanevalplus, k: 1, value: 0.491, match: loose, card_row: HumanEval, card_column: Olmo 3 7B, note: "HumanEval, not HumanEval+; the base eval protocol, not our 3-shot format"}
+  - {model_id: allenai/Olmo-3-1025-7B, revision: a81bae42db3975be1671e27b9c9a56da1a9f980f, task: mbppplus, k: 1, value: 0.436, match: loose, card_row: MBPP, card_column: Olmo 3 7B, note: "MBPP, not MBPP+; the base eval protocol, not our 3-shot format"}
+  - {model_id: allenai/Llama-3.1-Tulu-3-8B-SFT, revision: f2a0b46b0cfda21003c6141b1ff837b7e165524d, task: humanevalplus, k: 10, value: 0.814, match: exact, card_row: "HumanEval+ (pass@10)", card_column: Tülu 3 SFT 8B}
+  - {model_id: allenai/Llama-3.1-Tulu-3-8B-SFT, revision: f2a0b46b0cfda21003c6141b1ff837b7e165524d, task: math500, k: 1, value: 0.315, match: loose, card_row: "MATH (4 shot CoT, Flex)", card_column: Tülu 3 SFT 8B, note: "full MATH test, 4-shot; ours is MATH-500 in the chat template"}
+  - {model_id: allenai/Llama-3.1-Tulu-3-8B-DPO, revision: a7beb67e33ffd01cc87ac3b46cadc1000985b8db, task: humanevalplus, k: 10, value: 0.786, match: exact, card_row: "HumanEval+ (pass@10)", card_column: Tülu 3 DPO 8B}
+  - {model_id: allenai/Llama-3.1-Tulu-3-8B-DPO, revision: a7beb67e33ffd01cc87ac3b46cadc1000985b8db, task: math500, k: 1, value: 0.420, match: loose, card_row: "MATH (4 shot CoT, Flex)", card_column: Tülu 3 DPO 8B, note: "full MATH test, 4-shot; ours is MATH-500 in the chat template"}
+  - {model_id: allenai/Llama-3.1-Tulu-3-8B, revision: 666943798adbde0b1aff34626007e26986a3c107, task: humanevalplus, k: 10, value: 0.792, match: exact, card_row: "HumanEval+ (pass@10)", card_column: Tülu 3 8B}
+  - {model_id: allenai/Llama-3.1-Tulu-3-8B, revision: 666943798adbde0b1aff34626007e26986a3c107, task: math500, k: 1, value: 0.437, match: loose, card_row: "MATH (4 shot CoT, Flex)", card_column: Tülu 3 8B, note: "full MATH test, 4-shot; ours is MATH-500 in the chat template"}

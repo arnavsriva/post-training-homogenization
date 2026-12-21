@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
+from homog.models.registry import CHAT_TEMPLATE_FORMATS
 from homog.tasks.prompts import Prompt
 from homog.verify.code_extract import CodeExtraction, extract_chat, extract_completion
 from homog.verify.config import CodeSettings
@@ -64,7 +65,7 @@ def prompt_code(prompt: Prompt) -> str | None:
 
 def extract_program(prompt: Prompt, record: Mapping[str, Any], query: QueryText) -> CodeExtraction:
     entry = prompt.metadata["entry_point"]
-    if record["prompt_format"] == "chat":
+    if record["prompt_format"] in CHAT_TEMPLATE_FORMATS:  # reasoning formats: answer region
         response = record["assistant_text"] + record["text"]
         return extract_chat(response, entry, prompt_code(prompt))
     return extract_completion(query(prompt), record["text"], entry, prompt_code(prompt))

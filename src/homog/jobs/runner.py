@@ -22,7 +22,18 @@ from pathlib import Path
 
 from homog.jobs.gpu import GpuInfo, large_model_check
 from homog.jobs.lease import hold_lease, lease_is_live, lease_path, read_lease
-from homog.jobs.queue import ErrorInfo, Job, JobQueue, QueueState, Resource, TodoEntry, now_iso
+from homog.jobs.queue import (
+    ErrorInfo,
+    Job,
+    JobQueue,
+    QueueState,
+    Resource,
+    StopEntry,
+    TodoEntry,
+    now_iso,
+)
+
+CHECK_STOP_EXIT = 3  # homog.checks: a finding reached its stop threshold (D-066)
 
 LOG_DIR = "logs"
 TAIL_LINES = 40
@@ -51,8 +62,14 @@ class RunnerOptions:
 def job_command(job: Job, opts: RunnerOptions) -> list[str]:
     common = ["--config", job.experiment, "--model", job.model,
               "--output-root", str(opts.output_root)]  # fmt: skip
+    common += [x for d in job.decoders or () for x in ("--decoding", d)]
+    if job.kind == "check":
+        return [opts.python, "-u", "-m", "homog.checks", *common]
+    if job.limit is not None:
+        common += ["--limit", str(job.limit)]
     if job.kind == "generate":
-        return [opts.python, "-u", "-m", "homog.generate", *common]
+        extra = ["--reuse-only"] if job.reuse_only else []
+        return [opts.python, "-u", "-m", "homog.generate", *common, *extra]
     if job.kind == "verify":
         return [opts.python, "-u", "-m", "homog.verify", *common, "--workers", str(opts.workers)]
     return [opts.python, "-u", "-m", "homog.metrics", *common, "--device", "auto",
@@ -102,14 +119,43 @@ class Selection:
     blocked: list[tuple[TodoEntry, str]] = field(default_factory=list)  # (job, reason)
 
 
-def select_jobs(state: QueueState, opts: RunnerOptions, queue_dir: Path) -> Selection:
-    """This runner's jobs in todo order, split into runnable, leased elsewhere and blocked."""
+def gpu_too_small(job: TodoEntry, gpu: GpuInfo | None) -> str | None:
+    """Why this GPU is too small for the job (D-070), or None. Unknown memory passes."""
+    need = job.min_gpu_memory_gb
+    if need is None or gpu is None or gpu.memory_mib is None:
+        return None
+    have = gpu.memory_mib / 1024
+    if have >= need:
+        return None
+    return (f"needs a GPU with >= {need:g} GB ({gpu.name} has {have:.0f} GB): its long outputs "
+            "need more KV cache than fits next to the bf16 weights (Q-007, D-070); left for an "
+            "A100 session")  # fmt: skip
+
+
+def select_jobs(
+    state: QueueState,
+    opts: RunnerOptions,
+    queue_dir: Path,
+    stops: dict[str, StopEntry] | None = None,
+    gpu: GpuInfo | None = None,
+) -> Selection:
+    """This runner's jobs in todo order, split into runnable, leased elsewhere and blocked.
+    Generation jobs of a stopped lineage are blocked (D-066), and so are jobs that need a larger
+    GPU than `gpu` (D-070)."""
     sel = Selection()
     done, failed = state.done_ids(), state.failed_ids()
     doomed = _blocked_by_failure(state)
     now = datetime.now(UTC)
+    stops = stops or {}
     for e in state.todo:
         if e.resource != opts.resource:
+            continue
+        stop = stops.get(e.lineage) if e.kind == "generate" else None
+        if stop is not None:
+            first = stop.reasons[0] if stop.reasons else "see its report"
+            why = (f"stopped: lineage {e.lineage} held by {stop.by} ({first}); "
+                   f"`python -m homog.jobs unstop {e.lineage}` after the fix")  # fmt: skip
+            sel.blocked.append((e, why))
             continue
         bad = [d for d in e.after if d in failed or d in doomed]
         waiting = [d for d in e.after if d not in done and d not in failed]
@@ -118,6 +164,10 @@ def select_jobs(state: QueueState, opts: RunnerOptions, queue_dir: Path) -> Sele
             continue
         if waiting:
             sel.blocked.append((e, f"waiting for {', '.join(waiting)}"))
+            continue
+        small = gpu_too_small(e, gpu) if opts.resource == "gpu" else None
+        if small is not None:
+            sel.blocked.append((e, f"gpu: {small}"))
             continue
         lease = read_lease(lease_path(queue_dir, e.id))
         if lease is not None and lease_is_live(lease, opts.host, now, opts.stale_s):
@@ -149,6 +199,7 @@ class RunSummary:
     done: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)  # moved to jobs_failed.yaml
     retried: list[str] = field(default_factory=list)
+    stopped: list[str] = field(default_factory=list)  # lineages a check stopped (D-066)
     stop_reason: str = ""
 
 
@@ -174,7 +225,8 @@ def run_queue(
         ):
             summary.stop_reason = f"--max-jobs {opts.max_jobs} reached"
             break
-        sel = select_jobs(queue.load(), opts, queue.dir)
+        stops = {s.lineage: s for s in queue.stops()}
+        sel = select_jobs(queue.load(), opts, queue.dir, stops, gpu)
         if opts.resource == "gpu" and not allowed and any(e.large_model for e in sel.runnable):
             summary.stop_reason = f"GPU refused: {gpu_reason}"
             say(summary.stop_reason)
@@ -201,6 +253,19 @@ def run_queue(
         with hold_lease(queue.dir, job.id, opts.host, opts.heartbeat_s):
             code, tail = execute(job_command(job, opts), opts.repo_root, env, log)
         wall = time.monotonic() - start
+        if code == CHECK_STOP_EXIT and job.kind == "check":
+            # the check's "STOP: <lineage>: <task>/<decoder>: <why>" lines, one per finding
+            reasons = [line.removeprefix("STOP: ").split(": ", 1)[-1]
+                       for line in tail if line.startswith("STOP: ")]  # fmt: skip
+            queue.mark_done(job, wall, opts.host, gpu_name)
+            queue.add_stop(StopEntry(lineage=job.lineage, by=job.id, time=now_iso(),
+                                     reasons=reasons))  # fmt: skip
+            summary.done.append(job.id)
+            summary.stopped.append(job.lineage)
+            failures_in_row = 0
+            say(f"!!! {job.id}: sanity check failed; lineage {job.lineage} STOPPED: its later "
+                f"generation jobs are held. {reasons[0] if reasons else ''}")  # fmt: skip
+            continue
         if code == 0:
             queue.mark_done(job, wall, opts.host, gpu_name)
             summary.done.append(job.id)
@@ -242,8 +307,12 @@ def _idle_reason(sel: Selection) -> str:
         return f"only jobs leased by other sessions remain ({len(sel.leased)})"
     if sel.blocked:
         failed = sum(r.startswith("blocked") for _, r in sel.blocked)
-        return (
-            f"nothing runnable: {len(sel.blocked) - failed} waiting for other jobs, "
+        held = sum(r.startswith("stopped") for _, r in sel.blocked)
+        big = sum(r.startswith("gpu:") for _, r in sel.blocked)
+        why = (
+            f"nothing runnable: {len(sel.blocked) - failed - held - big} waiting for other jobs, "
             f"{failed} blocked by failed jobs"
         )
+        why += f", {held} held by stopped lineages" if held else ""
+        return why + (f", {big} left for a larger GPU (an A100 runtime)" if big else "")
     return "no jobs left for this runtime"

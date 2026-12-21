@@ -6,11 +6,20 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # How a checkpoint is prompted: its own chat template, or the fixed few-shot completion format
 # for checkpoints without one (base models, D-036).
-PromptFormat = Literal["chat", "base_fewshot"]
+# raw_chat: the raw task text through the checkpoint's own template, answer after any
+# reasoning block (RL-Zero, D-064).
+# reasoning_chat: the chat format's user message with no assistant prefix or stop strings, for
+# checkpoints that reason in a <think> block before answering (Think-SFT and the Think chain,
+# D-070); graded after the block like raw_chat.
+PromptFormat = Literal["chat", "base_fewshot", "raw_chat", "reasoning_chat"]
+# Formats rendered with the checkpoint's own chat template.
+CHAT_TEMPLATE_FORMATS: tuple[str, ...] = ("chat", "raw_chat", "reasoning_chat")
+# Formats whose answer is the text after the last reasoning close tag (D-064, D-070).
+REASONING_FORMATS: tuple[str, ...] = ("raw_chat", "reasoning_chat")
 # What kind of post-training produced a checkpoint. "test" is the CPU test model only.
 StageKind = Literal["base", "sft", "dpo", "rlvr", "rlzero", "test"]
 
@@ -43,6 +52,11 @@ class StageEntry(_Strict):
     rl_step: int | None = None
     # None: neither the card nor generation_config.json recommends settings.
     recommended_decoding: RecommendedDecoding | None = None
+    # Output directory name in place of the repo id. Only the CPU smoke registry sets it, where
+    # every stage is the same tiny model and would otherwise share one directory (D-068).
+    label: str | None = None
+    # Name in tables and figures (the RQ1 analysis, D-071); default: the stage label.
+    display_name: str | None = None
 
 
 class CheckpointSeriesEntry(_Strict):
@@ -61,6 +75,20 @@ class LineageEntry(_Strict):
     required: bool = True
     stages: tuple[StageEntry, ...]
     rl_checkpoints: tuple[CheckpointSeriesEntry, ...] = ()
+    # RQ1's stage order (D-071): consecutive stages are the transitions the attribution
+    # reports. Empty: the lineage is not a chain (RL-Zero, the CPU smoke model).
+    chain: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _chain_names_stages(self) -> LineageEntry:
+        known = [s.stage for s in self.stages]
+        unknown = sorted(set(self.chain) - set(known))
+        if unknown or len(set(self.chain)) != len(self.chain):
+            raise ValueError(f"chain {list(self.chain)} must list distinct stages of {known}")
+        return self
+
+    def stage(self, name: str) -> StageEntry:
+        return next(s for s in self.stages if s.stage == name)
 
 
 class DiscoveryEntry(_Strict):

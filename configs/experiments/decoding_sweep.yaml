@@ -1,0 +1,31 @@
+# Decoding sweep (RQ5; D-062): how much diversity temperature and min-p recover at each Olmo
+# stage, and at what quality cost. Temperatures 0.6, 0.8, 1.0, 1.2 with no truncation, plus
+# min-p 0.1 at T 1.5 (configs/decoding.yaml). T 1.0 is the native decoder: its samples are
+# copied from the core run (D-063), so four decoders are generated per model. Supersedes D-061.
+# The final model runs first (the stage whose collapse RQ5 asks about), then Instruct-SFT (the
+# reference before DPO and RLVR), DPO, and the base model in its few-shot format.
+# 150 prompts per task (NoveltyBench: all 100), the same seeded subset as rl_trajectory.yaml.
+# 4 models x 4 generated decoders x 550 prompts x 16 = 140,800 samples.
+name: decoding_sweep
+backend: vllm
+seed: 20261130  # the core run's, so T 1.0 can be copied (D-063)
+k: 16
+max_new_tokens: null
+max_model_len: 4096
+shard_size: 50
+entropy_topk: 20
+entropy_threshold: 1.0
+decoders: [t06, t08, native, t12, t15_minp01]
+reuse:
+  - {experiment: main.yaml, decoders: [native]}
+models:
+  - {lineage: olmo3_7b_instruct, stage: rlvr}
+  - {lineage: olmo3_7b_instruct, stage: sft}
+  - {lineage: olmo3_7b_instruct, stage: dpo}
+  - {lineage: olmo3_7b_instruct, stage: base}
+tasks:
+  - {task: humanevalplus, n_prompts: 150}
+  - {task: mbppplus, n_prompts: 150}
+  - {task: math500, n_prompts: 150}
+  - {task: noveltybench, split: curated}
+vllm: {gpu_memory_utilization: 0.90, enforce_eager: false}

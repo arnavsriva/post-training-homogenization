@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from homog.generate.config import PLACEHOLDER, BaseFewshotFormat, TaskFormats
-from homog.models.registry import PromptFormat
+from homog.generate.config import PLACEHOLDER, BaseFewshotFormat, RawChatFormat, TaskFormats
+from homog.models.registry import REASONING_FORMATS, PromptFormat
 from homog.tasks.prompts import Prompt
 
 Message = dict[str, str]
@@ -26,6 +26,15 @@ class ModelInput:
     assistant_text: str  # appended after the chat generation prompt ("" for base_fewshot)
     stop: tuple[str, ...]
     n_shots: int = 0
+    # raw_chat only (D-064): the tag the answer follows, and whether the input itself ends
+    # inside an open reasoning block (the template opened one).
+    reasoning_close: str | None = None
+    reasoning_open: bool = False
+
+
+def ends_inside(text: str, open_tag: str, close_tag: str) -> bool:
+    """Whether `text` ends inside an open block: its last open tag comes after its last close."""
+    return text.rfind(open_tag) > text.rfind(close_tag)
 
 
 def fill(template: str, prompt: str) -> str:
@@ -100,6 +109,23 @@ def build_input(
         raise ValueError("chat format needs a chat renderer (the checkpoint's chat template)")
     if exemplars:
         raise ValueError("few-shot exemplars apply to the base_fewshot format only")
+    if prompt_format in REASONING_FORMATS:
+        if assistant_prefill:
+            raise ValueError("assistant_prefill applies to the chat format only")
+        raw = formats.spec(prompt_format)
+        assert isinstance(raw, RawChatFormat)
+        rendered = render_chat(
+            [{"role": "user", "content": fill(raw.user, _task_text(prompt.text, raw.strip_prompt))}]
+        )
+        tags = raw.reasoning
+        return ModelInput(
+            text=rendered,
+            add_special_tokens=False,
+            assistant_text="",
+            stop=raw.stop,
+            reasoning_close=tags.close,
+            reasoning_open=ends_inside(rendered, tags.open, tags.close),
+        )
     chat = formats.chat
     rendered = render_chat(
         [{"role": "user", "content": fill(chat.user, _task_text(prompt.text, chat.strip_prompt))}]

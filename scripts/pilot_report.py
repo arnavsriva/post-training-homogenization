@@ -1,15 +1,16 @@
-"""Run report and compute projection (D-057, D-059).
+"""Run report and compute projection (D-057, D-062).
 
-    python scripts/pilot_report.py --config configs/experiments/core.yaml \
-        [--project configs/experiments/rq3.yaml ...] [--budget 100] [--baseline LINEAGE/STAGE] \
-        [--output-root DIR] [--out FILE]
+    python scripts/pilot_report.py --config configs/experiments/main.yaml \
+        [--project configs/experiments/rl_trajectory.yaml ...] [--budget 100] \
+        [--baseline LINEAGE/STAGE] [--output-root DIR] [--out FILE]
 
-For each checkpoint and task of the measured run (the pilot, then the core stage): pass@1,
-pass@16, Vendi, distinct strategies among correct samples, mean token entropy, tokens/s and
+For each checkpoint and task of the measured run (the pilot, then main.yaml's core run):
+pass@1, pass@16, Vendi, distinct strategies among correct samples, mean token entropy, tokens/s and
 compute units, with bootstrap CIs, and each checkpoint's paired difference from the baseline
 (default: the experiment's first model that ran the decoder). Then the projected units of each
 --project experiment on L4 and A100 against the budget, from the measured run's throughput and
-lengths. The default targets are D-059's later stages: rq3, rq5 and replication. Reads the run's
+lengths. The default targets are the queue's other experiments (D-062): rl_trajectory,
+decoding_sweep and think; scripts/status.py projects the whole queue plan. Reads the run's
 generations, verdicts, metric records and <output_root>/usage.jsonl; writes nothing unless
 --out is given. The projection needs only generations; pass@k and diversity need the run's
 verify and metrics jobs.
@@ -36,9 +37,10 @@ from homog.metrics.config import load_metrics_settings
 from homog.verify.stage import VERDICTS_DIR
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# D-059's stages 2-4, re-projected from the core stage's measurements.
+# The queue's experiments after main.yaml (D-062), projected from the measured run.
 DEFAULT_TARGETS = tuple(
-    REPO_ROOT / "configs" / "experiments" / f"{n}.yaml" for n in ("rq3", "rq5", "replication")
+    REPO_ROOT / "configs" / "experiments" / f"{n}.yaml"
+    for n in ("rl_trajectory", "decoding_sweep", "think")
 )
 
 

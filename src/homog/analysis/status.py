@@ -1,11 +1,16 @@
-"""CLI: truncation status of a generation run; flags cells and queues reruns (D-045).
+"""CLI: budget status of the queue plan (D-067), and the truncation status of a run (D-045).
 
-    python scripts/status.py --config configs/experiments/X.yaml [--output-root R]
-        [--config-dir D] [--settings S] [--no-queue]
+    python scripts/status.py [--plan configs/queue.yaml] [--output-root R] [--used U]
+        [--budget B] [--config configs/experiments/X.yaml [--config-dir D] [--settings S]
+        [--no-queue]]
 
-Reads the run's complete generation shards (verification is not needed), prints the
-truncation rate of every model x format x task x decoder cell by the grading rule (base
-few-shot text cut at its first stop sequence first), and flags cells above
+Budget (always): jobs done and pending per plan group, compute units used so far from
+<output_root>/usage.jsonl (or --used, the figure Colab shows), the projected units for what is
+left, and a loud warning when that exceeds the remaining budget (homog.analysis.budget).
+
+Truncation (with --config): reads the run's complete generation shards (verification is not
+needed), prints the truncation rate of every model x format x task x decoder cell by the
+grading rule (base few-shot text cut at its first stop sequence first), and flags cells above
 `truncation.flag_rate` in configs/verify.yaml. For flagged cells it writes one rerun config
 per model and budget to `<output_root>/reruns/<run>/`: only the truncated prompts, at the
 larger budget, under the run name `<run>_rerun`. Rewriting an unchanged config is a no-op.
@@ -14,12 +19,14 @@ larger budget, under the run name `<run>_rerun`. Rewriting an unchanged config i
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
 from collections.abc import Sequence
 from pathlib import Path
 
 import pandas as pd
 
+from homog.analysis.budget import report
 from homog.analysis.truncation import (
     CellStatus,
     plan_reruns,
@@ -28,8 +35,17 @@ from homog.analysis.truncation import (
     scan_run,
     status_table,
 )
-from homog.generate.config import RERUNS_DIR, load_experiment, resolve_output_root
+from homog.generate.config import (
+    OUTPUT_ROOT_ENV,
+    QUEUE_DIR,
+    RERUNS_DIR,
+    load_experiment,
+    resolve_output_root,
+)
 from homog.generate.shards import MANIFEST, write_bytes_atomic
+from homog.generate.usage import USAGE_FILE, load_compute_rates, read_usage
+from homog.jobs.plan import plan_jobs
+from homog.jobs.queue import JobQueue
 from homog.models.registry import load_model_registry
 from homog.verify.config import load_verify_settings
 from homog.verify.stage import VERDICTS_DIR
@@ -41,7 +57,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="scripts/status.py", description="Truncation status of a run; queue reruns."
     )
-    p.add_argument("--config", type=Path, required=True, help="the run's experiment YAML")
+    p.add_argument("--plan", type=Path, default=Path("configs/queue.yaml"))
+    p.add_argument("--queue-dir", type=Path, default=None, help="default: <output_root>/queue")
+    p.add_argument("--used", type=float, default=None, help="units used, as Colab shows them")
+    p.add_argument("--budget", type=float, default=None, help="default: compute.yaml's")
+    p.add_argument("--no-budget", action="store_true", help="skip the budget section")
+    p.add_argument("--gpu", default=None, help="reference GPU (default: compute.yaml's prior)")
+    p.add_argument("--config", type=Path, default=None, help="a run's YAML: truncation status")
     p.add_argument("--output-root", default=None)
     p.add_argument("--config-dir", type=Path, default=None, help="default: the YAML's ../..")
     p.add_argument("--settings", type=Path, default=None, help="default: <config-dir>/verify.yaml")
@@ -66,8 +88,30 @@ def _rerun_state(root: Path, run: str, cell: CellStatus, queued: dict[CellStatus
     return "queued" if queued[cell].exists() else "to queue"
 
 
+def budget_main(args: argparse.Namespace) -> None:
+    root_s = args.output_root or os.environ.get(OUTPUT_ROOT_ENV)
+    if not root_s:
+        raise SystemExit(f"set --output-root or {OUTPUT_ROOT_ENV}")
+    root = Path(root_s).expanduser()
+    repo = Path.cwd()
+    queue = JobQueue(args.queue_dir or root / QUEUE_DIR)
+    jobs = plan_jobs(args.plan, repo)
+    rates = load_compute_rates(args.plan.resolve().parent / "compute.yaml")
+    budget = args.budget if args.budget is not None else rates.budget_units
+    if budget is None:
+        raise SystemExit("no budget: pass --budget or set budget_units in compute.yaml")
+    rep = report(args.plan, jobs, queue.load(), queue.stops(), read_usage(root / USAGE_FILE),
+                 root, repo, rates, budget, args.used, args.gpu)  # fmt: skip
+    print("\n".join(rep.lines))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if not args.no_budget:
+        budget_main(args)
+    if args.config is None:
+        return 0
+    print()
     config = load_experiment(args.config)
     config_dir = args.config_dir or _config_dir(args.config)
     settings = load_verify_settings(args.settings or config_dir / "verify.yaml")

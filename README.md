@@ -55,20 +55,50 @@ runs on a CPU runtime (`notebooks/colab_verify.ipynb`).
 `notebooks/run_colab.ipynb` is the driver: **Run all** in every session, new or after a
 disconnect, with no cell edits. It refuses a T4, mounts Drive, clones or pulls the repo
 (`GITHUB_TOKEN` from Colab secrets for a private repo, never printed), installs the pins, reads
-`HF_TOKEN`, queues the experiments in `SEED`, runs the GPU jobs, then prints the report on
-`REPORT_CONFIG` with the projection of the later stages. Verification and metrics run in
-`notebooks/cpu_stage.ipynb` on a CPU runtime (D-059; `CPU_STAGES_HERE = True` runs them in the
-GPU session instead). The stages are `core`, `rq3`, `rq5` and `replication` (D-059, D-060).
-The queue is `OUTPUT_ROOT/queue/jobs_todo.yaml`, `jobs_done.yaml` and
-`jobs_failed.yaml` (with the error and the log tail); logs are in `queue/logs/`.
+`HF_TOKEN`, queues the plan `configs/queue.yaml` in its order, runs the GPU jobs, then prints
+the budget status and the report on `REPORT_CONFIG`. Copies, verification, the sanity checks
+and metrics run in `notebooks/cpu_stage.ipynb` on a CPU runtime, alongside (D-059;
+`CPU_STAGES_HERE = True` runs them in the GPU session instead).
+
+The plan (D-062, reordered by D-069) runs paper-critical results first:
+1. Olmo core native (`main.yaml`, whose run is named `core`): base, Think-SFT, Instruct-SFT,
+   Instruct-DPO, Instruct;
+2. Tulu core native;
+3. RL-Zero;
+4. the RL trajectory (`rl_trajectory.yaml`, RQ3);
+5. the decoding sweep (`decoding_sweep.yaml`, RQ5);
+6. the deployed decoder on the core grid (without Think-SFT);
+7. the Think chain (`think.yaml`, optional).
+
+Think-SFT reasons in a `<think>` block (`reasoning_chat`, D-070): 4096 new tokens on MATH-500
+and 2048 elsewhere, `max_model_len` 5120, graded after `</think>`. Its generation job needs an
+A100; an L4 session leaves it for an A100 session and runs the rest.
+
+Samples another run already drew are copied by a CPU job instead of regenerated (D-063). A
+sanity check after each model compares pass@1 with the model card and checks the empty,
+truncated and extraction-failure rates. A failed check stops that lineage until
+`unstop` (D-066).
+
+The queue is `OUTPUT_ROOT/queue/jobs_todo.yaml`, `jobs_done.yaml`, `jobs_failed.yaml` (with
+the error and the log tail) and `stops.yaml`. Logs are in `queue/logs/`.
 
 ```bash
-python -m homog.jobs seed --experiment configs/experiments/core.yaml
+python -m homog.jobs seed --plan configs/queue.yaml [--group NAME] [--prune]
 python -m homog.jobs status
 python -m homog.jobs run --resource gpu     # generation, one model per job
-python -m homog.jobs run --resource cpu     # verification, then metrics
+python -m homog.jobs run --resource cpu     # copies, verification, checks, then metrics
 python -m homog.jobs retry                  # failed jobs back to the front of todo
-python scripts/pilot_report.py --config configs/experiments/core.yaml   # + later stages
+python -m homog.jobs unstop LINEAGE         # release a lineage a failed check stopped
+python scripts/status.py --plan configs/queue.yaml [--used UNITS]   # budget status (D-067)
+python scripts/pilot_report.py --config configs/experiments/main.yaml
+python scripts/rq1_report.py --config configs/experiments/main.yaml  # RQ1 tables + figure (D-071)
+```
+
+The whole queue runs on CPU with the tiny model (D-068):
+
+```bash
+python -m homog.jobs smoke --plan configs/queue.yaml --dir outputs/smoke_queue --limit 2
+python -m homog.jobs --output-root outputs/smoke_queue/out run --resource cpu
 ```
 
 ## Generate samples

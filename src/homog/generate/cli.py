@@ -22,7 +22,13 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from homog.generate.config import ExperimentConfig, ModelRef, load_experiment, resolve_output_root
+from homog.generate.config import (
+    ExperimentConfig,
+    ModelRef,
+    load_experiment,
+    resolve_output_root,
+    reuse_sources,
+)
 from homog.generate.plan import resolve_model
 from homog.generate.runner import (
     Registries,
@@ -51,6 +57,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--output-root", default=None)
     p.add_argument("--config-dir", type=Path, default=None, help="default: the YAML's ../..")
     p.add_argument("--keep-cache", action="store_true", help="keep each model's HF cache")
+    p.add_argument(
+        "--reuse-only",
+        action="store_true",
+        help="copy reusable shards only; fail rather than load a model (D-063)",
+    )
     p.add_argument("--dry-run", "--list", action="store_true", help="plan only; load nothing")
     p.add_argument("--model-index", type=int, default=None, help=argparse.SUPPRESS)
     return p
@@ -95,6 +106,8 @@ def _passthrough(args: argparse.Namespace, root: Path, config_dir: Path) -> list
         cmd += ["--limit", str(args.limit)]
     if args.keep_cache:
         cmd.append("--keep-cache")
+    if args.reuse_only:
+        cmd.append("--reuse-only")
     return cmd
 
 
@@ -117,6 +130,10 @@ def main(
         decoders=tuple(args.decoding) if args.decoding else None,
         limit=args.limit,
         keep_cache=args.keep_cache or config.keep_hf_cache,
+        reuse_runs=tuple(
+            (d, src.name) for d, (_, src) in reuse_sources(config, args.config).items()
+        ),
+        reuse_only=args.reuse_only,
     )
     indices = (
         [args.model_index]
@@ -138,7 +155,8 @@ def main(
             )
         return 0
 
-    if config.backend == "vllm" and args.model_index is None and len(indices) > 1:
+    if config.backend == "vllm" and args.model_index is None and len(indices) > 1 \
+            and not args.reuse_only:  # fmt: skip
         for i in indices:
             cmd = [sys.executable, "-m", "homog.generate", *_passthrough(args, root, config_dir)]
             subprocess.run([*cmd, "--model-index", str(i)], check=True)

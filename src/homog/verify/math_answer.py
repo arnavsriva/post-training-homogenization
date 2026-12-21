@@ -6,6 +6,8 @@ Extraction, in order:
      than an earlier, intermediate one;
   2. otherwise the text after the last "the answer is" / "final answer is" / "final answer:",
      up to the end of its math span (`$...$`, `\\(...\\)`, `\\[...\\]`) or sentence.
+  3. raw_chat only (`answer_line=True`, D-064): the last line that starts with "Answer:", the
+     format RL-Zero-Math's template asks for.
 Nothing found is an extraction failure (`no_answer`), counted apart from wrong answers.
 
 For a truncated sample (D-045) only a complete answer counts: a closed box (`\\boxed 5` must
@@ -22,10 +24,11 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-AnswerMethod = Literal["boxed", "answer_is"]
+AnswerMethod = Literal["boxed", "answer_is", "answer_line"]
 
 _BOXED = re.compile(r"\\(?:boxed|fbox)(?![A-Za-z])")
 _ANSWER_IS = re.compile(r"(?:final answer|the answer)\s*(?:is\b|:)\s*:?", re.IGNORECASE)
+_ANSWER_LINE = re.compile(r"^[ \t*]*Answer[ \t]*:[ \t*]*(.*?)[ \t*]*$", re.MULTILINE)
 _SENTENCE_END = re.compile(r"\.(?=\s|$)")
 _DELIMITERS = (("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)"), ("$", "$"))
 
@@ -115,7 +118,21 @@ def answer_is(text: str, complete_only: bool = False) -> str | None:
     return stated[0]
 
 
-def extract_answer(text: str, truncated: bool = False) -> AnswerExtraction:
+def answer_line(text: str, complete_only: bool = False) -> str | None:
+    """The content of the last "Answer: ..." line; complete only if a line break ends it."""
+    matches = [m for m in _ANSWER_LINE.finditer(text) if m.group(1).strip()]
+    if not matches:
+        return None
+    m = matches[-1]
+    if complete_only and "\n" not in text[m.end() :]:
+        return None
+    answer, _ = _delimited(m.group(1).strip())
+    return answer.strip().rstrip(".").strip() or None
+
+
+def extract_answer(
+    text: str, truncated: bool = False, answer_lines: bool = False
+) -> AnswerExtraction:
     """The final answer; for a truncated sample, only a complete one (D-045)."""
     boxed = last_boxed(text, complete_only=truncated)
     if boxed is not None and boxed.strip():
@@ -124,6 +141,10 @@ def extract_answer(text: str, truncated: bool = False) -> AnswerExtraction:
     if stated is not None:
         boxed_inside = last_boxed(stated)
         return AnswerExtraction((boxed_inside or stated).strip(), "answer_is")
+    if answer_lines:
+        line = answer_line(text, complete_only=truncated)
+        if line is not None:
+            return AnswerExtraction((last_boxed(line) or line).strip(), "answer_line")
     return AnswerExtraction(None, None)
 
 

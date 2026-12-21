@@ -47,6 +47,15 @@ class LexicalSettings(_Strict):
     spacy_model: str = "en_core_web_sm"
 
 
+class FullOutputSettings(_Strict):
+    """Appendix view (D-070): lexical diversity of the whole output, reasoning block included,
+    on every task. Distinct-n and the compression ratio only: self-BLEU and the POS templates
+    are slow on long reasoning traces, and the embedders truncate long inputs."""
+
+    enabled: bool = True
+    distinct_n: tuple[int, ...] = (1, 2, 3)
+
+
 class StrategySettings(_Strict):
     code_cluster_threshold: float = Field(0.08, ge=0, le=2)
     math_cluster_threshold: float = Field(0.16, ge=0, le=2)
@@ -74,6 +83,7 @@ class MetricsSettings(_Strict):
     embedders: dict[Literal["text", "code"], EmbedderSpec]
     partition: PartitionSpec
     lexical: LexicalSettings = LexicalSettings()
+    full_output: FullOutputSettings = FullOutputSettings()
     strategy: StrategySettings = StrategySettings()
     tasks: dict[str, TaskMetrics]
     aggregate: AggregateSettings = AggregateSettings()

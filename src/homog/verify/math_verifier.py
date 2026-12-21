@@ -64,7 +64,11 @@ class MathVerifier:
     ) -> list[Judgement]:
         """`records` as graded by the stage: text cut at stops, `truncated` set (D-045)."""
         extractions = [
-            extract_answer(r["assistant_text"] + r["text"], truncated=r["truncated"])
+            extract_answer(
+                r["assistant_text"] + r["text"],
+                truncated=r["truncated"],
+                answer_lines=r["prompt_format"] == "raw_chat",  # D-064
+            )
             for r in records
         ]
         golds = [prompts[r["prompt_id"]].metadata["answer"] for r in records]

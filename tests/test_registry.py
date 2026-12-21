@@ -26,7 +26,8 @@ def test_stage_kinds_formats_and_recommended_decoding() -> None:
     models = load_model_registry(REPO_ROOT / "configs" / "models.yaml")
     olmo = models.lineages["olmo3_7b_instruct"].stages
     assert [s.kind for s in olmo] == ["base", "sft", "sft", "dpo", "rlvr"]
-    assert [s.prompt_format for s in olmo] == ["base_fewshot"] + ["chat"] * 4
+    # Think-SFT reasons before it answers (reasoning_chat, D-070)
+    assert [s.prompt_format for s in olmo] == ["base_fewshot", "reasoning_chat"] + ["chat"] * 3
     # Read from the pinned cards / generation_config.json on 2026-12-01 (D-025, D-037).
     final = olmo[-1].recommended_decoding
     assert final is not None and (final.temperature, final.top_p) == (0.6, 0.95)

@@ -5,10 +5,11 @@
 decoders:
   native: {temperature: 1.0, top_p: 1.0, top_k: 0, min_p: 0.0}
   deployed: {temperature: 0.6, top_p: 0.95, top_k: 0, min_p: 0.0}
-  # RQ5 grid (D-061, adopted 2026-12-20; configs/experiments/rq5.yaml): min-p 0.1 at three T,
-  # with no top-p or top-k. Temperature is applied before min-p here, so at T 2.0 min-p 0.1 keeps
-  # every token whose T = 1 probability is at least 1% of the top token's (0.1 ** 2), and at
-  # T 1.5 at least 3.2% (0.1 ** 1.5). With native and deployed, each RQ5 stage has five decoders.
-  t10_minp01: {temperature: 1.0, top_p: 1.0, top_k: 0, min_p: 0.1}
+  # RQ5 sweep (D-062, configs/experiments/decoding_sweep.yaml): temperature alone at 0.6, 0.8 and
+  # 1.2 (1.0 is `native`), and min-p 0.1 at T 1.5, all with no top-p or top-k. Temperature is
+  # applied before min-p here, so at T 1.5 min-p 0.1 keeps every token whose T = 1 probability
+  # is at least 3.2% of the top token's (0.1 ** 1.5). Supersedes D-061's min-p grid.
+  t06: {temperature: 0.6, top_p: 1.0, top_k: 0, min_p: 0.0}
+  t08: {temperature: 0.8, top_p: 1.0, top_k: 0, min_p: 0.0}
+  t12: {temperature: 1.2, top_p: 1.0, top_k: 0, min_p: 0.0}
   t15_minp01: {temperature: 1.5, top_p: 1.0, top_k: 0, min_p: 0.1}
-  t20_minp01: {temperature: 2.0, top_p: 1.0, top_k: 0, min_p: 0.1}

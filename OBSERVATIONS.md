@@ -4,6 +4,132 @@ Results and surprises, dated. The first study results are the pilot's (2026-12-2
 entries are from Hub metadata, the literature check and pipeline smoke runs. Anything not
 checked first-hand is marked UNVERIFIED.
 
+## 2026-12-20: Think-SFT joins RQ1's main chain; projection after reordering (D-069 to D-071; no new results)
+
+- **Inputs** (`scripts/preview_inputs.py` on `main.yaml`'s Think-SFT entry, read by hand; the
+  tokenizer was already in the local Hub cache at 6ff857587e04).
+  - Every input starts with the template's own system prompt, "You are Olmo, a helpful AI
+    assistant built by Ai2...". Then comes the chat stages' user message (the code
+    instruction with the markdown block; MATH-500's "Please reason step by step, and put your
+    final answer within \boxed{}."; NoveltyBench's bare prompt). It ends in
+    `<|im_start|>assistant\n<think>`. There is no code prefix and there are no stop strings.
+  - Longest inputs: HumanEval+ 468 tokens, MBPP+ 211, MATH-500 827, NoveltyBench 105. At
+    max_model_len 5120 every prompt gets its full budget (MATH-500 4096; the others 2048).
+- **Dry run**: `main.yaml`'s Think-SFT resolves to 6ff857587e04 and plans 24 shards
+  (reasoning_chat).
+- **Projection after reordering** (status.py on `configs/queue.yaml`, empty output root, so
+  the pilot prior in `compute.yaml`). Cumulative A100 40GB units:
+  - `olmo_core_native` 23.4-81.8;
+  - `tulu_core_native` 37.0-121.0;
+  - `rlzero` 46.9-175.3;
+  - `rl_trajectory` 55.9-197.2;
+  - `decoding_sweep` 76.5-252.1;
+  - `core_deployed` 103.7-330.6;
+  - `think` 123.3-415.8.
+
+  On the L4 the total is 102.1-589.8. Think-SFT and the Think chain are priced on the A100
+  there, since they need one. The warning fires: at the high estimate the 100 units run out
+  in `tulu_core_native`, at the low estimate in `core_deployed`. The full table and what
+  changed against D-062 are in D-069.
+  - The ranges for reasoning cells (Think-SFT, Think-DPO, Think, RL-Zero) are not
+    measurements. They run from the pilot's longest mean lengths to every sample at its cap,
+    at MATH-500's throughput. No pilot cell reasoned in a think block.
+- **CPU smoke of the changed groups** (`olmo_core_native`, `decoding_sweep`, `think`; tiny
+  model, `--limit 2`, D-068): 56 of 56 jobs done, 0 failed, no retries, about 35 min.
+  - Think-SFT ran in reasoning_chat at the smoke's doubled model budget (96 tokens per
+    sample). Its check reports the new "in reasoning" rate. That rate is 0% here, because
+    Qwen's template opens no `<think>` block; the unit tests cover an open block.
+  - The sweep's native cells were again copied from core (0.0 min each), so reuse survives the
+    new fingerprint inputs.
+  - `scripts/rq1_report.py` on the smoke's metric records gives 5 stages and 4 transitions per
+    domain for Olmo, with `token_entropy` and the `full_*` view. The Think chain picks up core's
+    Think-SFT records. The CSVs and figures are written. The values mean nothing (one tiny
+    model plays every stage), so they are not reported.
+
+## 2026-12-20: The full experiment set resolves, renders and runs end to end on CPU (D-062 to D-068; no new results)
+
+- **Dry runs** (`python -m homog.generate --dry-run`; every SHA resolved on the Hub):
+  - `main`: 48 shards for each Olmo and Tulu model, 12 for RL-Zero-Code and 10 for
+    RL-Zero-Math.
+  - `rl_trajectory`: 11 per checkpoint. The six branches resolve to the SHAs in DECISIONS
+    section D (e.g. step_050 = 79da5cf97ea7).
+  - `decoding_sweep`: 55 per model.
+  - `think`: 24 per model.
+- **Inputs** (`scripts/preview_inputs.py`, read by hand). The preview now honours a model's
+  `tasks:`.
+  - RL-Zero-Code: the template's default system prompt, the raw HumanEval+/MBPP+ text, then
+    `<|im_start|>assistant\n<think>`. The model sees no instruction beyond the docstring or the
+    task's assert line.
+  - RL-Zero-Math: its "Solve the following math problem step by step ... Answer: $Answer"
+    wrapper around the raw problem, with no chat markers.
+  - Think-SFT in raw_chat: "You are Olmo, a helpful AI assistant built by Ai2...", then
+    `<think>`.
+  - Input lengths stay small (longest 827 tokens, MATH-500), so the output budget is
+    3,269-4,028 tokens.
+- **Card numbers for the sanity checks** (`configs/checks.yaml`, read from the READMEs at the
+  pinned revisions). The full mapping is in D-066.
+
+  | Checkpoint | HumanEval+ | MBPP+ | MATH (row label) |
+  |---|---|---|---|
+  | Olmo 3 Instruct-SFT | 69.8 | 56.5 | 65.1 ("MATH") |
+  | Olmo 3 Instruct-DPO | 72.9 | 55.9 | 79.6 |
+  | Olmo 3 Instruct | 77.2 | 60.2 | 87.3 |
+  | Olmo 3 1025 7B base | 49.1 (HumanEval) | 43.6 (MBPP) | - |
+  | Tulu 3 SFT 8B | 81.4 (pass@10) | - | 31.5 (4-shot CoT, Flex) |
+  | Tulu 3 DPO 8B | 78.6 (pass@10) | - | 42.0 |
+  | Tulu 3 8B | 79.2 (pass@10) | - | 43.7 |
+
+  - Against these, the pilot's native pass@1 would pass everywhere except Instruct-SFT on
+    HumanEval+: 0.589 against 0.698, a warning, not a stop. That gap is likely the decoding (T
+    1.0 here; the cards state no decoding) and is UNVERIFIED as a cause.
+  - The RL-Zero cards have no benchmark table.
+  - The Think cards report much higher scores (e.g. Think MATH 95.1) with long reasoning. They
+    are not comparable at 4096 tokens.
+- **Budget** (`scripts/status.py` on an empty output root, pilot prior; A100 units, from
+  Instruct-SFT's lengths to Instruct's):
+  - The whole plan: 101.2-282.8 (L4: 78.0-452.0).
+  - Cumulative after each group:
+    - Olmo core native 13.6-39.2;
+    - RL trajectory 22.6-61.1;
+    - decoding sweep 43.2-116.1;
+    - Tulu core native 56.8-155.3;
+    - RL-Zero 60.4-165.2;
+    - core deployed 87.6-243.6;
+    - Think 101.2-282.8.
+  - status.py warns at once: the high end runs out in the decoding sweep, and the low end in
+    the optional Think group.
+  - These are prior-based. The first Olmo core jobs replace them with measured rates and
+    lengths.
+- **CPU smoke of the whole queue** (D-068, `--limit 2`, 48 new tokens, Qwen2.5-0.5B-Instruct
+  for every stage).
+  - All 146 jobs finished, none failed, in 65 min of job time on the laptop:
+    - 38 generate, of which 6 are copies;
+    - 38 verify;
+    - 32 checks;
+    - 38 metrics.
+  - The copies: 768 samples (trajectory DPO and final, the sweep's native on four stages),
+    each identical in text and seed to its core record. None loaded a model.
+  - All 32 checks ended at "warn", mostly from truncation at 48 tokens. With 2 prompts a cell
+    cannot stop a lineage.
+  - The raw_chat cells (RL-Zero, Think chain) grade their cut samples as
+    `truncated_no_answer`, not as extraction failures.
+  - The stop path, run on a copy of the core run with a fake card value of 0.99 and a 1-prompt
+    minimum:
+    - the check exits 3;
+    - `queue/stops.yaml` records the lineage and the reason;
+    - the status shows it loudly;
+    - every trajectory generate job, the copy job included, is held;
+    - `unstop` releases them.
+- **Bugs found on the way, all fixed before handover:**
+  - The check report crashed on any cell with a card reference (pydantic objects in the
+    JSON). The smoke model has none; the stop demo found it. It would have failed the first
+    Olmo check on Colab.
+  - `preview_inputs.py` ignored a model's `tasks:`.
+  - With `--limit`, a subset's first prompts are not the full task's, so the first smoke
+    attempt's copy job found nothing to copy. The smoke now drops subsets, and seeding checks
+    per task that a reuse source holds every target prompt.
+  - status.py ignored a queued job's `--limit`.
+
 ## 2026-12-20: The staged configs resolve and render (D-060; no new results)
 
 - **Dry runs** (`python -m homog.generate --dry-run`, Hub reached for every SHA):

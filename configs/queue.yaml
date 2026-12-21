@@ -1,0 +1,32 @@
+# Run order of the experiment set (D-062, reordered by D-069): paper-critical results first.
+# RQ1's two chains come first (Olmo's 5 stages, then Tulu), then RL-Zero (RQ4), the
+# contributions that reuse the Olmo core (the RL trajectory for RQ3, the decoding sweep for RQ5),
+# the deployed decoder and the optional Think chain.
+#   python -m homog.jobs seed --plan configs/queue.yaml     queue it (todo is put in this order)
+#   python scripts/status.py --plan configs/queue.yaml      jobs, units used, projection, budget
+# Each group's models run in the order listed (or the experiment's order). One generate job per
+# model and group; copies of the core run's native samples are CPU jobs (D-063). Think-SFT's
+# generation needs an A100 (min_gpu_memory_gb, D-070): an L4 session skips it and runs the rest.
+groups:
+  - name: olmo_core_native
+    experiment: experiments/main.yaml
+    models: [olmo3_7b_instruct/base, olmo3_7b_instruct/sft_think_warmstart,
+             olmo3_7b_instruct/sft, olmo3_7b_instruct/dpo, olmo3_7b_instruct/rlvr]
+    decoders: [native]
+  - name: tulu_core_native
+    experiment: experiments/main.yaml
+    models: [tulu3_8b/base, tulu3_8b/sft, tulu3_8b/dpo, tulu3_8b/rlvr]
+    decoders: [native]
+  - name: rlzero
+    experiment: experiments/main.yaml
+    models: [olmo3_7b_rlzero/rlzero_code, olmo3_7b_rlzero/rlzero_math]
+  - name: rl_trajectory
+    experiment: experiments/rl_trajectory.yaml
+  - name: decoding_sweep
+    experiment: experiments/decoding_sweep.yaml
+  - name: core_deployed
+    experiment: experiments/main.yaml
+    decoders: [deployed]
+  - name: think
+    experiment: experiments/think.yaml
+    optional: true

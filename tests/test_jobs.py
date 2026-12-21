@@ -15,7 +15,7 @@ import yaml
 from homog.jobs.cli import main as jobs_main
 from homog.jobs.gpu import GpuInfo, large_model_check, parse_gpu_line
 from homog.jobs.lease import Lease, hold_lease, lease_path, read_lease
-from homog.jobs.plan import experiment_jobs
+from homog.jobs.plan import experiment_jobs, plan_jobs
 from homog.jobs.queue import (
     DONE_FILE,
     FAILED_FILE,
@@ -26,7 +26,14 @@ from homog.jobs.queue import (
     QueueState,
     TodoEntry,
 )
-from homog.jobs.runner import RunnerOptions, job_command, run_logged, run_queue
+from homog.jobs.runner import (
+    CHECK_STOP_EXIT,
+    RunnerOptions,
+    job_command,
+    run_logged,
+    run_queue,
+    select_jobs,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 L4 = GpuInfo("NVIDIA L4", 23034, 8.9)
@@ -51,7 +58,7 @@ class FakeExecutor:
         self.crash = crash
 
     def __call__(self, cmd, cwd, env, log_path):
-        kind = cmd[3].split(".")[1]  # python -u -m homog.<kind>
+        kind = {"checks": "check"}.get(cmd[3].split(".")[1], cmd[3].split(".")[1])
         model = cmd[cmd.index("--model") + 1]
         self.calls.append((kind, model))
         assert env["HOMOG_OUTPUT_ROOT"] and Path(cwd) == REPO
@@ -71,47 +78,175 @@ def test_experiment_jobs_one_per_stage_and_model():
         "pilot/generate/olmo3_7b_instruct/sft",
         "pilot/generate/olmo3_7b_instruct/rlvr",
         "pilot/verify/olmo3_7b_instruct/sft",
+        "pilot/check/olmo3_7b_instruct/sft",
         "pilot/verify/olmo3_7b_instruct/rlvr",
+        "pilot/check/olmo3_7b_instruct/rlvr",
         "pilot/metrics/olmo3_7b_instruct/sft",
         "pilot/metrics/olmo3_7b_instruct/rlvr",
     ]
-    gen, ver, met = jobs[0], jobs[2], jobs[4]
+    gen, ver, chk, met = jobs[0], jobs[2], jobs[3], jobs[6]
     assert gen.resource == "gpu" and gen.large_model and gen.after == ()
     assert ver.resource == "cpu" and ver.after == (gen.id,)
+    assert chk.resource == "cpu" and chk.after == (ver.id,)
     assert met.after == (ver.id,)
     assert {j.experiment for j in jobs} == {PILOT}
     smoke = experiment_jobs(REPO / "configs/experiments/smoke_cpu.yaml", REPO)
     assert smoke[0].resource == "cpu" and not smoke[0].large_model  # transformers on CPU
 
 
-def test_the_staged_configs_follow_d059():
-    stages = {
-        "core": ["olmo3_7b_instruct/sft", "olmo3_7b_instruct/dpo", "olmo3_7b_instruct/rlvr"],
-        "rq3": [f"olmo3_7b_instruct/step_{s}" for s in (200, 400, 100, 300)],
-        "rq5": ["olmo3_7b_instruct/rlvr", "olmo3_7b_instruct/sft", "olmo3_7b_instruct/dpo"],
-        "replication": [
-            "tulu3_8b/base",
-            "tulu3_8b/sft",
-            "tulu3_8b/dpo",
-            "tulu3_8b/rlvr",
-            "olmo3_7b_instruct/base",
-            "olmo3_7b_instruct/sft_think_warmstart",
-        ],
-    }
-    ids: list[str] = []
-    for name, models in stages.items():
-        jobs = experiment_jobs(REPO / f"configs/experiments/{name}.yaml", REPO)
-        assert [j.model for j in jobs if j.kind == "generate"] == models
-        assert len(jobs) == 3 * len(models)
-        assert all(j.large_model and j.resource == "gpu" for j in jobs if j.kind == "generate")
-        ids += [j.id for j in jobs]
-    assert len(ids) == len(set(ids)) == 48  # the four stages can share one queue
-    assert not (REPO / "configs/experiments/main.yaml").exists()  # replaced by D-059
+def test_the_queue_plan_follows_d062_and_d069():
+    jobs = plan_jobs(REPO / "configs/queue.yaml", REPO)
+    gen = [j for j in jobs if j.kind == "generate"]
+    groups = list(dict.fromkeys(j.group for j in gen))
+    # D-069: RQ1's chains (Olmo's 5 stages, Tulu), RL-Zero, then the contributions
+    assert groups == ["olmo_core_native", "tulu_core_native", "rlzero", "rl_trajectory",
+                      "decoding_sweep", "core_deployed", "think"]  # fmt: skip
+    olmo = [j.model.split("/")[1] for j in gen if j.group == "olmo_core_native"]
+    assert olmo == ["base", "sft_think_warmstart", "sft", "dpo", "rlvr"]
+    think = {j.model for j in gen if j.group == "think"}
+    assert think == {"olmo3_7b_think/dpo", "olmo3_7b_think/rlvr"}  # Think-SFT is core's
+    ids = [j.id for j in jobs]
+    assert len(ids) == len(set(ids))
+    # contributions right after the Olmo core they copy from; the six branches farthest-first
+    traj = [j.model.split("/")[1] for j in gen if j.group == "rl_trajectory" and not j.reuse_only]
+    assert traj == ["step_250", "step_150", "step_400", "step_050", "step_300", "step_200"]
+    copies = {j.id: j for j in gen if j.reuse_only}
+    assert set(copies) == {
+        "rl_trajectory/generate/olmo3_7b_instruct/dpo",
+        "rl_trajectory/generate/olmo3_7b_instruct/rlvr",
+        *(f"decoding_sweep/generate/olmo3_7b_instruct/{m}@native"
+          for m in ("base", "sft", "dpo", "rlvr")),
+    }  # fmt: skip
+    for j in copies.values():
+        assert j.resource == "cpu" and not j.large_model
+        stage = j.model.split("/")[1]
+        assert j.after == (f"core/generate/olmo3_7b_instruct/{stage}@native",)
+    sweep = [j for j in gen if j.group == "decoding_sweep" and not j.reuse_only]
+    assert {j.decoders for j in sweep} == {("t06", "t08", "t12", "t15_minp01")}
+    assert all(j.resource == "gpu" and j.large_model for j in gen if not j.reuse_only)
+    a100 = {j.model for j in gen if j.min_gpu_memory_gb}  # long reasoning outputs (D-070)
+    assert a100 == {"olmo3_7b_instruct/sft_think_warmstart", "olmo3_7b_think/dpo",
+                    "olmo3_7b_think/rlvr"}  # fmt: skip
+    # every generated job is checked after its verification; copies are not checked again
+    checks = {j.id: j for j in jobs if j.kind == "check"}
+    assert len(checks) == len(gen) - len(copies)
+    for c in checks.values():
+        assert c.after == (c.id.replace("/check/", "/verify/"),)
+    # RL-Zero runs native only, on its own domain's tasks
+    rz = [j for j in gen if j.group == "rlzero"]
+    assert [j.model for j in rz] == ["olmo3_7b_rlzero/rlzero_code", "olmo3_7b_rlzero/rlzero_math"]
+    assert not any(j.model.startswith("olmo3_7b_rlzero") for j in gen if j.group == "core_deployed")
+    assert all(j.decoders == ("deployed",) for j in gen if j.group == "core_deployed")
+    for gone in ("core", "rq3", "rq5", "replication"):  # replaced by D-062
+        assert not (REPO / f"configs/experiments/{gone}.yaml").exists()
+
+
+def test_a_plan_refuses_a_cell_queued_twice(tmp_path):
+    (tmp_path / "configs").mkdir()
+    plan = tmp_path / "configs" / "queue.yaml"
+    exp = (REPO / PILOT).resolve()
+    plan.write_text(yaml.safe_dump({"groups": [
+        {"name": "a", "experiment": str(exp)},
+        {"name": "b", "experiment": str(exp), "models": ["olmo3_7b_instruct/sft"]},
+    ]}))  # fmt: skip
+    with pytest.raises(ValueError, match="queued twice"):
+        plan_jobs(plan, REPO)
+
+
+def test_seed_ordered_follows_the_plan_and_keeps_attempts(tmp_path):
+    q = JobQueue(tmp_path)
+    jobs = _jobs()
+    q.seed([jobs[1], jobs[0]])  # an older queue in another order
+    q.record_failure(jobs[0], _error(), max_attempts=5)
+    stray = jobs[0].model_copy(update={"id": "old/generate/x/y", "model": "x/y"})
+    q.seed([stray])
+    added, outside = q.seed_ordered(jobs)
+    state = q.load()
+    assert [e.id for e in state.todo] == [*(j.id for j in jobs), stray.id]
+    assert state.todo[0].attempts == 1 and outside == [stray.id]
+    assert {j.id for j in added} == {j.id for j in jobs[2:]}
+    _, outside = q.seed_ordered(jobs, prune=True)
+    assert [e.id for e in q.load().todo] == [j.id for j in jobs] and outside == [stray.id]
+
+
+def _error():
+    from homog.jobs.queue import ErrorInfo
+
+    return ErrorInfo(time="t", host="h", exit_code=1, message="boom")
+
+
+def test_a_failed_check_stops_its_lineage(tmp_path):
+    q = JobQueue(tmp_path / "queue")
+    q.seed(_jobs())
+    stop_tail = [
+        "  STOP: humanevalplus/native: pass@1 0.020 vs card 0.698",  # the findings list
+        "STOP: olmo3_7b_instruct: humanevalplus/native: pass@1 0.020 vs card 0.698",
+        "HELD: olmo3_7b_instruct: its later generation jobs are held. ...",
+    ]
+
+    def fake(cmd, cwd, env, log_path):
+        kind = cmd[3].split(".")[1]
+        if kind == "checks":
+            return CHECK_STOP_EXIT, stop_tail
+        return 0, ["ok"]
+
+    # the GPU generates the first model; its check fails on the CPU runtime
+    run_queue(q, _opts(tmp_path, max_jobs=1), L4, execute=fake, say=lambda s: None)
+    cpu = run_queue(q, _opts(tmp_path, "cpu", max_jobs=2), None, execute=fake, say=lambda s: None)
+    assert cpu.stopped == ["olmo3_7b_instruct"]
+    assert "pilot/check/olmo3_7b_instruct/sft" in q.load().done_ids()
+    (stop,) = q.stops()
+    assert stop.by == "pilot/check/olmo3_7b_instruct/sft"
+    assert stop.reasons == ["humanevalplus/native: pass@1 0.020 vs card 0.698"]
+    # the lineage's next generation job is held, with the way out in the reason
+    gpu = run_queue(q, _opts(tmp_path), L4, execute=fake, say=lambda s: None)
+    assert gpu.done == [] and gpu.stop_reason.endswith("1 held by stopped lineages")
+    sel = select_jobs(q.load(), _opts(tmp_path), q.dir, {s.lineage: s for s in q.stops()})
+    assert "unstop olmo3_7b_instruct" in sel.blocked[0][1]
+    assert q.remove_stop("olmo3_7b_instruct") is not None and q.stops() == []
+    assert run_queue(q, _opts(tmp_path), L4, execute=fake, say=lambda s: None).done == [
+        "pilot/generate/olmo3_7b_instruct/rlvr"
+    ]
+
+
+def test_smoke_copy_replaces_every_model_and_keeps_the_formats(tmp_path):
+    from homog.generate.config import load_experiment
+    from homog.jobs.smoke import write_smoke_configs
+    from homog.models.registry import load_model_registry
+
+    out = REPO / "outputs" / f"test_smoke_{os.getpid()}"
+    try:
+        plan = write_smoke_configs(REPO / "configs/queue.yaml", out / "configs", 32)
+        reg = load_model_registry(out / "configs/models.yaml")
+        real = load_model_registry(REPO / "configs/models.yaml")
+        tiny = real.lineages["cpu_smoke"].stages[0]
+        for name, lin in reg.lineages.items():
+            for st in lin.stages:
+                assert (st.model_id, st.revision) == (tiny.model_id, tiny.revision)
+                if name != "cpu_smoke":
+                    assert st.label == f"smoke-{name}-{st.stage}"
+        fmt = {
+            (n, s.stage): s.prompt_format for n, lin in real.lineages.items() for s in lin.stages
+        }
+        for n, lin in reg.lineages.items():
+            for s in lin.stages:
+                assert fmt.get((n, s.stage), "chat") == s.prompt_format
+        traj = load_experiment(out / "configs/experiments/rl_trajectory.yaml")
+        assert traj.backend == "transformers" and traj.max_new_tokens == 32
+        assert all(m.checkpoint is None for m in traj.models)
+        assert traj.reuse[0].experiment == "main.yaml"
+        jobs = plan_jobs(plan, REPO, limit=2)
+        assert all(j.resource == "cpu" and j.limit == 2 for j in jobs)
+        assert len(jobs) == len(plan_jobs(REPO / "configs/queue.yaml", REPO))
+    finally:
+        import shutil
+
+        shutil.rmtree(out, ignore_errors=True)
 
 
 def test_seed_is_idempotent_and_files_are_readable(tmp_path):
     q = JobQueue(tmp_path / "queue")
-    assert len(q.seed(_jobs())) == 6
+    assert len(q.seed(_jobs())) == 8
     assert q.seed(_jobs()) == []
     rows = yaml.safe_load((q.dir / TODO_FILE).read_text())
     assert [r["id"] for r in rows] == [j.id for j in _jobs()]
@@ -143,14 +278,15 @@ def test_run_all_in_dependency_order(tmp_path):
         "pilot/generate/olmo3_7b_instruct/rlvr",
     ]
     cpu = run_queue(q, _opts(tmp_path, "cpu"), None, execute=fake, say=lambda s: None)
-    assert [c[0] for c in fake.calls] == ["generate"] * 2 + ["verify"] * 2 + ["metrics"] * 2
-    assert len(cpu.done) == 4 and cpu.stop_reason == "no jobs left for this runtime"
+    kinds = [c[0] for c in fake.calls]
+    assert kinds == ["generate"] * 2 + ["verify", "check"] * 2 + ["metrics"] * 2
+    assert len(cpu.done) == 6 and cpu.stop_reason == "no jobs left for this runtime"
     state = q.load()
-    assert not state.todo and len(state.done) == 6
+    assert not state.todo and len(state.done) == 8
     assert state.done[0].gpu == "NVIDIA L4" and state.done[0].host == "me"
     # rerunning is a no-op: nothing left to run
     again = run_queue(q, _opts(tmp_path), L4, execute=fake, say=lambda s: None)
-    assert again.done == [] and len(fake.calls) == 6
+    assert again.done == [] and len(fake.calls) == 8
 
 
 def test_cpu_jobs_wait_for_their_generation(tmp_path):
@@ -158,7 +294,7 @@ def test_cpu_jobs_wait_for_their_generation(tmp_path):
     q.seed(_jobs())
     fake = FakeExecutor()
     summary = run_queue(q, _opts(tmp_path, "cpu"), None, execute=fake, say=lambda s: None)
-    assert fake.calls == [] and "4 waiting" in summary.stop_reason.replace(" for other jobs", "")
+    assert fake.calls == [] and "6 waiting" in summary.stop_reason.replace(" for other jobs", "")
 
 
 def test_failure_is_retried_once_then_moved_with_the_error(tmp_path):
@@ -180,9 +316,10 @@ def test_failure_is_retried_once_then_moved_with_the_error(tmp_path):
     cpu = run_queue(q, _opts(tmp_path, "cpu"), None, execute=fake, say=lambda s: None)
     assert cpu.done == [
         "pilot/verify/olmo3_7b_instruct/rlvr",
+        "pilot/check/olmo3_7b_instruct/rlvr",
         "pilot/metrics/olmo3_7b_instruct/rlvr",
     ]
-    assert "2 blocked by failed jobs" in cpu.stop_reason
+    assert "3 blocked by failed jobs" in cpu.stop_reason
     # retry puts it first again, with a fresh count
     assert q.retry() == ["pilot/generate/olmo3_7b_instruct/sft"]
     state = q.load()
@@ -287,7 +424,7 @@ def test_gpu_runner_refuses_a_t4_and_runs_nothing(tmp_path):
                         say=said.append)  # fmt: skip
     assert fake.calls == [] and summary.stop_reason.startswith("GPU refused")
     assert any("T4" in s and "bf16" in s for s in said)
-    assert len(q.load().todo) == 6
+    assert len(q.load().todo) == 8
 
 
 def test_job_commands(tmp_path):
@@ -295,9 +432,18 @@ def test_job_commands(tmp_path):
     opts = _opts(tmp_path, workers=3)
     gen = job_command(jobs["generate"], opts)
     assert gen[1:4] == ["-u", "-m", "homog.generate"] and "--output-root" in gen
+    assert "--decoding" not in gen and "--limit" not in gen and "--reuse-only" not in gen
     assert job_command(jobs["verify"], opts)[-2:] == ["--workers", "3"]
     met = job_command(jobs["metrics"], opts)
     assert "--require-complete" in met and "--no-report" in met and "auto" in met
+    assert job_command(jobs["check"], opts)[1:4] == ["-u", "-m", "homog.checks"]
+    copy = jobs["generate"].model_copy(
+        update={"decoders": ("native", "t06"), "limit": 2, "reuse_only": True}
+    )
+    cmd = job_command(copy, opts)
+    assert cmd[-7:] == ["--decoding", "native", "--decoding", "t06", "--limit", "2", "--reuse-only"]
+    chk = job_command(jobs["check"].model_copy(update={"decoders": ("native",), "limit": 2}), opts)
+    assert chk[-2:] == ["--decoding", "native"] and "--limit" not in chk
 
 
 def test_run_logged_tees_output_and_returns_the_exit_code(tmp_path):
@@ -315,12 +461,12 @@ def test_cli_seed_and_status(tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(REPO)
     root = tmp_path / "out"
     assert jobs_main(["--output-root", str(root), "seed", "--experiment", PILOT]) == 0
-    assert "6 of 6 jobs added" in capsys.readouterr().out
+    assert "8 of 8 jobs added" in capsys.readouterr().out
     assert jobs_main(["--output-root", str(root), "seed", "--experiment", PILOT]) == 0
-    assert "0 of 6 jobs added" in capsys.readouterr().out
+    assert "0 of 8 jobs added" in capsys.readouterr().out
     assert jobs_main(["--output-root", str(root), "status"]) == 0
     out = capsys.readouterr().out
-    assert "6 todo, 0 done, 0 failed" in out
+    assert "8 todo, 0 done, 0 failed" in out
     assert "[cpu] pilot/verify/olmo3_7b_instruct/sft: waiting for pilot/generate" in out
     assert (root / "queue" / TODO_FILE).exists()
     assert TodoEntry.model_validate(yaml.safe_load((root / "queue" / TODO_FILE).read_text())[0])

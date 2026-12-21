@@ -25,7 +25,7 @@ import yaml
 
 from homog.analysis.verdict_summary import KEYS, cell_key, passk_table
 from homog.generate.config import ExperimentConfig, ModelRef, TaskRef
-from homog.generate.plan import resolve_model
+from homog.generate.plan import context_length, resolve_model
 from homog.generate.shards import completed_shard_files, read_jsonl
 from homog.models.registry import ModelRegistry
 from homog.verify.config import GradingSettings, PassAtKSettings, TruncationSettings
@@ -158,11 +158,12 @@ def _model_dirs(config: ExperimentConfig, models: ModelRegistry) -> dict[str, tu
 
 
 def _rerun_ref(ref: ModelRef, run_formats: Sequence[str], formats: set[str]) -> ModelRef:
-    """The config's model entry, restricted to the formats that need a rerun."""
-    if set(run_formats) == formats:
-        return ref
-    (fmt,) = formats
-    data = {**ref.model_dump(mode="json"), "prompt_format": fmt, "base_format_control": False}
+    """The config's model entry, restricted to the formats that need a rerun. Its own budgets
+    and context length (D-070) are dropped: the rerun's budget and context apply."""
+    data = {**ref.model_dump(mode="json"), "max_new_tokens": None, "max_model_len": None}
+    if set(run_formats) != formats:
+        (fmt,) = formats
+        data |= {"prompt_format": fmt, "base_format_control": False}
     return ModelRef.model_validate(data)
 
 
@@ -219,7 +220,7 @@ def plan_reruns(
             **config.model_dump(mode="json"),
             "name": rerun_name(config.name),
             "max_new_tokens": budget,
-            "max_model_len": max(config.max_model_len, longest + budget),
+            "max_model_len": max(context_length(config, spec), longest + budget),
             "decoders": decoders,
             "models": [_rerun_ref(ref, spec.formats, formats).model_dump(mode="json")],
             "tasks": [
