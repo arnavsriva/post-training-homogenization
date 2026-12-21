@@ -1325,7 +1325,9 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
 
 ## B9. The budget after the pilot (2026-12-20)
 
-### D-059 Fit about 97 units: four staged configs, contributions first, and the cuts below. PROPOSED (needs the author)
+### D-059 Fit about 97 units: four staged configs, contributions first, and the cuts below. ADOPTED (the author, 2026-12-20)
+- **Adopted** by the author on 2026-12-20 ("Adopt D-059"). Implemented in D-060. The RQ5
+  grid left open below is D-061.
 - **Why.**
   - The pilot (OBSERVATIONS 2026-12-20) projects `main.yaml` at 66-161 A100 units for
     generation alone (53-261 on an L4). About 97 units are left: 100 minus the pilot's 2.1
@@ -1394,10 +1396,94 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - An L4 to save units. For Olmo it is likely more expensive per token (Q-007).
   - Fewer prompts everywhere (say 200 per task). It weakens RQ2 most, where power matters.
 - **Open (needs the author or a measurement).**
-  - The RQ5 grid's decoders. They are priced here as 3 extra decoders on the subset, and high
-    temperatures without min-p may run long.
+  - The RQ5 grid's decoders: D-061 (PROPOSED). They are priced here as 3 extra decoders on the
+    subset, and high temperatures without min-p may run long.
   - The Colab CPU runtime's unit rate. It is not in `compute.yaml`.
   - The units Colab actually deducted for the pilot, to check the 5.4 units/h rate.
+
+## B10. Implementing D-059 (2026-12-20)
+
+### D-060 The staged configs, per-model decoders and the CPU stages off the GPU. ADOPTED
+- **Configs** (`configs/experiments/`). `main.yaml` is deleted; it is in git history at
+  12eecc1, and OBSERVATIONS 2026-12-20 projects it.
+
+  | Config | Models, in run order | Decoders | Prompts per task | Samples |
+  |---|---|---|---|---|
+  | `core` | Instruct-SFT, DPO, final | native, deployed | all (1,133) | 108,768 |
+  | `rq3` | `step_200`, `step_400`, `step_100`, `step_300` | native | 100 (NoveltyBench: its 100) | 25,600 |
+  | `rq5` | final, Instruct-SFT, DPO | the D-061 grid | the same 100 | 57,600 |
+  | `replication` | Tulu base, SFT, DPO, final; Olmo base; Think-SFT | Tulu and Think-SFT deployed; Olmo base both | all, MATH-500 200 | 93,632 |
+
+  - All four share the seed, k = 16, `max_new_tokens: null` and `max_model_len` 4096.
+  - RQ3 runs 200 and 400 first, so a curve exists if the budget stops after two. RQ5 runs the
+    final model first, since RQ5 asks about the final model's collapse. The replication runs
+    the Tulu chain first, since it is the new lineage.
+- **Subsets.** `n_prompts` with `subset_seed` 0 everywhere, so rq3 and rq5 use the same 100
+  prompts.
+  - These 100 lie inside replication's MATH-500 200. `random.sample` draws k = 100 and
+    k = 200 from the same pool sequence for populations up to 1,045, and a test pins this
+    (`tests/test_tasks.py`).
+  - All subsets lie inside core's full sets, so every stage pairs with core on shared prompts.
+  - The pilot's 40 also happen to lie inside the 100 for all four tasks (checked on the real
+    prompts). That is chance, not guaranteed: k = 40 uses `random.sample`'s other method.
+- **Per-model decoders.**
+  - A model entry may set `decoders:`, a subset of the experiment's list; validation refuses
+    names outside it.
+  - `ExperimentConfig.decoders_for(ref)` gives them in the experiment's order. Generation
+    planning and the projection use it.
+  - Verify and metrics find units on disk, so they need no change. The unit fingerprint does
+    not include the model entry, so existing manifests stay valid.
+- **CPU stages off the GPU session** (D-059 cut 1).
+  - `run_colab.ipynb` has `CPU_STAGES_HERE = False`: it skips `run --resource cpu` and
+    points to `cpu_stage.ipynb`.
+  - `SEED` now lists `pilot.yaml` (done, a no-op) and `core.yaml`. The later stages are added
+    after the re-projection.
+  - Both notebooks print the report on `REPORT_CONFIG` (core) with the projection of
+    `PROJECT` (rq3, rq5, replication) to `DRIVE_ROOT/reports/core_report.txt`.
+- **Report** (`scripts/pilot_report.py`).
+  - Any run can be the measured one. The default targets are now the three later stages.
+  - Each decoder's section compares only the models that ran it, with the first of them as
+    the baseline.
+  - Without verdicts or metrics (the GPU session) it shows token entropy and the projection,
+    and says the rest needs the CPU stage. The header is now `== Run: <name> ==`.
+- **Rejected.**
+  - Two replication configs (Olmo base native in its own config): a second model load, and
+    one stage split over two runs.
+  - Keeping `main.yaml` "for reference": a config that must never be seeded is a trap in a
+    queue driven by `SEED`.
+  - Enforcing the CPU-stage rule in the runner (refusing CPU jobs when a GPU is present): it
+    would also block the small runs where the GPU session is the quicker place.
+
+### D-061 RQ5 grid: min-p 0.1 at T 1.0, 1.5 and 2.0. PROPOSED (needs the author before `rq5` is seeded)
+- **Decoders** (`configs/decoding.yaml`): `t10_minp01`, `t15_minp01`, `t20_minp01`. Each has
+  top_p 1.0, no top-k and min_p 0.1.
+  - With core's native (T 1.0, no truncation) and deployed (T 0.6, top_p 0.95), each of
+    Instruct-SFT, DPO and the final model has five decoders on the same 100 prompts per task.
+- **Why these.**
+  - RQ5 asks whether decoding can win back the diversity a stage lost, and at what quality
+    cost. That needs temperatures above 1, with a guard on quality.
+  - min-p is the guard the brief names. At T 1.0 it measures what the guard alone costs in
+    diversity. At 1.5 and 2.0 it measures how much the temperature buys back.
+  - Temperature is applied before min-p (vLLM 0.34, D-033). So min_p 0.1 keeps the tokens
+    whose T = 1 probability is at least 0.1^T of the top token's: 10% at T 1.0, 3.2% at
+    1.5 and 1% at 2.0.
+- **Cost risk.** The hot decoders may write longer than the core decoders, so stage 3 could
+  exceed D-059's 11-17 units.
+  - The final model runs first. After its job, the report on `rq5` shows the lengths and cap
+    shares per decoder.
+  - If `t20_minp01` runs long, drop it from `rq5.yaml` before the next model. D-059's cut 7
+    (2 extra decoders) already covers this.
+- **Rejected.**
+  - High temperature without min-p (e.g. T 1.5, top_p 1.0). Degenerate text rarely emits EOS
+    and runs to the ~3,900-token budget. At the cap on the 100-prompt subset that is about
+    25M tokens, roughly 25 A100 units per checkpoint, for a result (incoherent text) known in
+    advance.
+  - A top-p axis instead of min-p. Deployed already covers top_p 0.95, and the brief names
+    min-p.
+  - min_p 0.05. It is weaker protection at high T, and it gives fewer points per unit than a
+    third temperature.
+  - The grid on the base and Think-SFT too. That is 6 more cells, and D-059 runs RQ5 on
+    Instruct-SFT, DPO and the final model only.
 
 ## C. Open questions that need the author (2026-11-28)
 
@@ -1439,8 +1525,8 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
 - **Q-005 k = 16 vs the pass@k crossover.** Yue et al. (2025) report base models overtaking RL
   models at large k. With k = 16 we can only see a crossover that happens at k <= 16. Option:
   k = 64 on a subset of MATH-500 and MBPP+ for the final RLVR and its DPO parent only.
-  Update 2026-12-20: D-059 proposes dropping k = 64, which would cost 15-30 units. The test
-  runs at k <= 16 on all 497 + 375 prompts instead. On the pilot's 40 prompts, MATH-500
+  Update 2026-12-20: closed by D-059 (adopted): k = 64 is dropped, which would cost 15-30
+  units. The test runs at k <= 16 on all 497 + 375 prompts instead. On the pilot's 40 prompts, MATH-500
   pass@16 is -0.05 [-0.125, 0.000] for final vs SFT, so the full set's ~3.5x tighter CI could
   show a crossover at k = 16 if one exists.
 - **Q-006 Budget estimate (rough, UNVERIFIED until measured).** RQ1 + RQ3 + RQ4 need about
@@ -1503,7 +1589,7 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
     (`configs/experiments/pilot.yaml`, Instruct-SFT vs Instruct, 40 prompts per task). Step 1
     plus step 4 are `configs/experiments/main.yaml`. `scripts/pilot_report.py` projects its
     units; what to cut, if anything, is decided once the pilot report is in.
-  - Update 2026-12-20 (D-059, PROPOSED): the pilot report is in. `main.yaml` projects at
+  - Update 2026-12-20 (D-059, ADOPTED; configs in D-060): the pilot report is in. `main.yaml` projects at
     66-161 A100 units, so D-059 replaces it with four staged configs. Their order is core
     Olmo, RQ3, RQ5, then the replication cells, which follows this list's principle. D-059
     also gives the cut order. RQ3's 8 steps with both decoders on all prompts would cost
@@ -1544,7 +1630,7 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - Update 2026-12-20 (pilot): 18.8% of Olmo 3 Instruct's MATH-500 samples hit the pilot's
     2,048-token cap, so its outputs do not rarely exceed 2,400 tokens, and (a) is out. Main
     keeps `max_new_tokens: null` with truncation reported per format, which is (b).
-    PROPOSED, pending the author's word along with D-059.
+    Adopted with D-059 (the author, 2026-12-20). Every staged config keeps null.
 
 - **Q-013 The strategy annotation study (added 2026-12-18, D-053).** The clustering
   thresholds (code 0.08, math 0.16) are calibrated only on hand-written sets, and the math one

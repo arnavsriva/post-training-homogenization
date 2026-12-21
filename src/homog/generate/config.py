@@ -159,11 +159,17 @@ class ModelRef(_Strict):
     # Control for the format confound (D-036): also run this chat checkpoint in the
     # base_fewshot format, as a second set of units next to its native-format units.
     base_format_control: bool = False
+    # Only these of the experiment's decoders for this model (D-060); None = all of them.
+    decoders: tuple[str, ...] | None = None
 
     @model_validator(mode="after")
     def _stage_xor_checkpoint(self) -> ModelRef:
         if (self.stage is None) == (self.checkpoint is None):
             raise ValueError("give exactly one of `stage` or `checkpoint`")
+        if self.decoders is not None and (
+            not self.decoders or len(set(self.decoders)) != len(self.decoders)
+        ):
+            raise ValueError("a model's `decoders` must be non-empty and unique")
         return self
 
 
@@ -235,7 +241,20 @@ class ExperimentConfig(_Strict):
             raise ValueError("a model is listed twice; use base_format_control for a format run")
         if len(set(self.decoders)) != len(self.decoders):
             raise ValueError("a decoder is listed twice")
+        for m in self.models:
+            extra = sorted(set(m.decoders or ()) - set(self.decoders))
+            if extra:
+                raise ValueError(
+                    f"{m.lineage}/{m.stage or m.checkpoint} names decoders {extra} that the "
+                    f"experiment does not list in `decoders` {list(self.decoders)}"
+                )
         return self
+
+    def decoders_for(self, ref: ModelRef) -> tuple[str, ...]:
+        """The decoders this model runs, in the experiment's order (D-060)."""
+        if ref.decoders is None:
+            return self.decoders
+        return tuple(d for d in self.decoders if d in ref.decoders)
 
 
 def load_experiment(path: Path) -> ExperimentConfig:

@@ -55,18 +55,20 @@ runs on a CPU runtime (`notebooks/colab_verify.ipynb`).
 `notebooks/run_colab.ipynb` is the driver: **Run all** in every session, new or after a
 disconnect, with no cell edits. It refuses a T4, mounts Drive, clones or pulls the repo
 (`GITHUB_TOKEN` from Colab secrets for a private repo, never printed), installs the pins, reads
-`HF_TOKEN`, queues the experiments in `SEED`, runs the GPU jobs, then verification and
-metrics, then prints the pilot report. `notebooks/cpu_stage.ipynb` runs only the CPU jobs, on a
-CPU runtime. The queue is `OUTPUT_ROOT/queue/jobs_todo.yaml`, `jobs_done.yaml` and
+`HF_TOKEN`, queues the experiments in `SEED`, runs the GPU jobs, then prints the report on
+`REPORT_CONFIG` with the projection of the later stages. Verification and metrics run in
+`notebooks/cpu_stage.ipynb` on a CPU runtime (D-059; `CPU_STAGES_HERE = True` runs them in the
+GPU session instead). The stages are `core`, `rq3`, `rq5` and `replication` (D-059, D-060).
+The queue is `OUTPUT_ROOT/queue/jobs_todo.yaml`, `jobs_done.yaml` and
 `jobs_failed.yaml` (with the error and the log tail); logs are in `queue/logs/`.
 
 ```bash
-python -m homog.jobs seed --experiment configs/experiments/pilot.yaml
+python -m homog.jobs seed --experiment configs/experiments/core.yaml
 python -m homog.jobs status
 python -m homog.jobs run --resource gpu     # generation, one model per job
 python -m homog.jobs run --resource cpu     # verification, then metrics
 python -m homog.jobs retry                  # failed jobs back to the front of todo
-python scripts/pilot_report.py --config configs/experiments/pilot.yaml   # + main.yaml projection
+python scripts/pilot_report.py --config configs/experiments/core.yaml   # + later stages
 ```
 
 ## Generate samples

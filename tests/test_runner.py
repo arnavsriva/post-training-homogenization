@@ -204,6 +204,14 @@ def test_usage_log_and_cache_purge(tmp_path: Path) -> None:
     assert keep.purged == []
 
 
+def test_a_model_runs_only_its_own_decoders(tmp_path: Path) -> None:
+    cfg = config(models=[{"lineage": "cpu_smoke", "stage": "smoke", "decoders": ["deployed"]}])
+    run_experiment(cfg, REGS, Harness().services(), tmp_path)
+    recs = all_records(tmp_path)
+    assert recs and {r["decoding"]["name"] for r in recs} == {"deployed"}
+    assert not list(tmp_path.rglob("native"))  # no unit directory for the other decoder
+
+
 def test_dry_run_plan_writes_nothing(tmp_path: Path) -> None:
     cfg = config()
     services = Harness().services()

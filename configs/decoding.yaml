@@ -1,8 +1,14 @@
 # Named decoder configs (D-009, D-025, D-033). Every sampling parameter is explicit, so no
 # checkpoint default from generation_config.json can leak in. Order of operations follows
 # vLLM 0.34: temperature -> min_p -> top_k / top_p. top_k 0 disables top-k.
-# The RQ5 temperature x min-p grid is added here when its experiment is set up (Q-009 step 3).
 
 decoders:
   native: {temperature: 1.0, top_p: 1.0, top_k: 0, min_p: 0.0}
   deployed: {temperature: 0.6, top_p: 0.95, top_k: 0, min_p: 0.0}
+  # RQ5 grid (D-061, PROPOSED; configs/experiments/rq5.yaml): min-p 0.1 at three temperatures,
+  # with no top-p or top-k. Temperature is applied before min-p here, so at T 2.0 min-p 0.1 keeps
+  # every token whose T = 1 probability is at least 1% of the top token's (0.1 ** 2), and at
+  # T 1.5 at least 3.2% (0.1 ** 1.5). With native and deployed, each RQ5 stage has five decoders.
+  t10_minp01: {temperature: 1.0, top_p: 1.0, top_k: 0, min_p: 0.1}
+  t15_minp01: {temperature: 1.5, top_p: 1.0, top_k: 0, min_p: 0.1}
+  t20_minp01: {temperature: 2.0, top_p: 1.0, top_k: 0, min_p: 0.1}

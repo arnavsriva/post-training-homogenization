@@ -100,11 +100,18 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   disconnect with no cell edits. T4s are refused (D-058). `notebooks/cpu_stage.ipynb` runs the
   CPU jobs on a CPU runtime. A task can override `max_new_tokens` (D-056).
 - Pilot (D-057): `configs/experiments/pilot.yaml` (Instruct-SFT vs Instruct, 40 prompts per
-  task). `scripts/pilot_report.py` prints its results with CIs and projects the units of
-  `configs/experiments/main.yaml` (all core checkpoints, both decoders) on L4 and A100.
-- Proposed run order under the budget: Q-009 in DECISIONS.md. The pilot's results are in
-  OBSERVATIONS 2026-12-20. The plan that replaces `main.yaml` with four staged configs and the
-  cut order is D-059 (PROPOSED).
+  task); results in OBSERVATIONS 2026-12-20. `scripts/pilot_report.py --config X` prints a
+  run's results with CIs and projects the units of the `--project` experiments on L4 and A100
+  from that run's throughput and lengths.
+- Run plan (D-059, adopted 2026-12-20), four staged configs in `configs/experiments/`, run in
+  this order:
+  1. `core` (Olmo Instruct-SFT, DPO, final; all prompts; native + deployed);
+  2. `rq3` (4 RL steps, native, 100 prompts per task);
+  3. `rq5` (the min-p grid, D-061 PROPOSED);
+  4. `replication` (Tulu chain deployed, Olmo base, Think-SFT; MATH-500 at 200).
+  Seed each later stage only after the core stage's re-projection. D-059 also gives the cut
+  order. A model entry can run a subset of the experiment's decoders (`decoders:`, D-060).
+  Verification and metrics run on a CPU runtime, not in the GPU session (`CPU_STAGES_HERE`).
 
 ## Compute constraints (hard)
 

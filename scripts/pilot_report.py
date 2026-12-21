@@ -1,15 +1,18 @@
-"""Pilot report and compute projection (D-057).
+"""Run report and compute projection (D-057, D-059).
 
-    python scripts/pilot_report.py --config configs/experiments/pilot.yaml \
-        [--project configs/experiments/main.yaml ...] [--budget 100] [--baseline LINEAGE/STAGE] \
+    python scripts/pilot_report.py --config configs/experiments/core.yaml \
+        [--project configs/experiments/rq3.yaml ...] [--budget 100] [--baseline LINEAGE/STAGE] \
         [--output-root DIR] [--out FILE]
 
-For each checkpoint and task of the pilot: pass@1, pass@16, Vendi, distinct strategies among
-correct samples, mean token entropy, tokens/s and compute units, with bootstrap CIs, and each
-checkpoint's paired difference from the baseline (default: the experiment's first model). Then
-the projected units of each --project experiment on L4 and A100 against the budget. Reads the
-run's generations, verdicts, metric records and <output_root>/usage.jsonl; writes nothing
-unless --out is given. Run it after the pilot's verify and metrics jobs.
+For each checkpoint and task of the measured run (the pilot, then the core stage): pass@1,
+pass@16, Vendi, distinct strategies among correct samples, mean token entropy, tokens/s and
+compute units, with bootstrap CIs, and each checkpoint's paired difference from the baseline
+(default: the experiment's first model that ran the decoder). Then the projected units of each
+--project experiment on L4 and A100 against the budget, from the measured run's throughput and
+lengths. The default targets are D-059's later stages: rq3, rq5 and replication. Reads the run's
+generations, verdicts, metric records and <output_root>/usage.jsonl; writes nothing unless
+--out is given. The projection needs only generations; pass@k and diversity need the run's
+verify and metrics jobs.
 """
 
 from __future__ import annotations
@@ -33,18 +36,23 @@ from homog.metrics.config import load_metrics_settings
 from homog.verify.stage import VERDICTS_DIR
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+# D-059's stages 2-4, re-projected from the core stage's measurements.
+DEFAULT_TARGETS = tuple(
+    REPO_ROOT / "configs" / "experiments" / f"{n}.yaml" for n in ("rq3", "rq5", "replication")
+)
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--config", type=Path, required=True, help="the pilot experiment")
-    default_main = REPO_ROOT / "configs" / "experiments" / "main.yaml"
+    p.add_argument("--config", type=Path, required=True, help="the measured experiment")
     p.add_argument(
         "--project",
         type=Path,
         action="append",
         default=None,
-        help=f"experiment to project (repeatable; default {default_main.name})",
+        help="experiment to project (repeatable; default: "
+        + ", ".join(t.name for t in DEFAULT_TARGETS)
+        + ")",
     )
     p.add_argument("--budget", type=float, default=100.0, help="compute units (Colab Pro: 100)")
     p.add_argument("--baseline", default=None, help="lineage/stage; default the first model")
@@ -87,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     parts = [render_pilot(config.name, samples, verdicts, metric_records, usage, order,
                           config.decoders, domains, settings, regs.compute)]  # fmt: skip
     measured = measure(usage, config.name, regs.compute) if regs.compute else None
-    targets = args.project or ([default_main] if default_main.exists() else [])
+    targets = args.project or [t for t in DEFAULT_TARGETS if t.exists()]
     for path in targets:
         if measured is None:
             parts.append("no configs/compute.yaml: no projection")

@@ -135,6 +135,20 @@ def test_render_pilot_reports_cost_and_values(data):
     assert units_for(usage[:1], RATES) == pytest.approx(1.71)  # priced from its GPU
 
 
+def test_render_compares_only_the_models_that_ran_a_decoder(data):
+    samples, _, _ = data
+    rlvr = samples[samples.model == _order(samples)[1]].assign(decoder="deployed")
+    both = pd.concat([samples, rlvr], ignore_index=True)
+    text = render_pilot("core", both, [], [], [], _order(samples), ["native", "deployed"],
+                        DOMAINS, SETTINGS, RATES)  # fmt: skip
+    assert text.startswith("== Run: core ==")
+    native, deployed = text.split("-- deployed:")
+    assert "difference from olmo3_7b_instruct/sft" in native
+    assert "difference from olmo3_7b_instruct/rlvr" in deployed  # SFT did not run deployed
+    assert "token entropy" in deployed and "- olmo3_7b_instruct/sft" not in deployed
+    assert "need the run's verify and metrics jobs" in text  # no verdicts or metrics yet
+
+
 def test_length_range_opens_samples_cut_at_the_cap():
     s = pd.DataFrame({"n_tokens": [100, 1024], "n_input_tokens": [96, 96],
                       "hit_cap": [False, True]})  # fmt: skip
@@ -191,3 +205,24 @@ def test_projection_arithmetic(data):
     a100 = proj.totals.set_index("gpu").loc["A100 40GB"]
     assert a100.hours_lo < l4.hours_lo and a100.units_lo == pytest.approx(a100.hours_lo * 5.4)
     assert proj.cpu["verify_samples"] == 6400 and proj.cpu["verify_hours"] is None
+
+
+def test_projection_uses_each_models_own_decoders(data):
+    samples, _, _ = data
+    models = load_model_registry(REPO / "configs" / "models.yaml")
+    config = ExperimentConfig.model_validate({
+        "name": "target", "backend": "vllm", "seed": 1, "k": 16, "max_model_len": 4096,
+        "decoders": ["native", "deployed"],
+        "models": [{"lineage": "olmo3_7b_instruct", "stage": "rlvr"},
+                   {"lineage": "tulu3_8b", "stage": "sft", "decoders": ["deployed"]}],
+        "tasks": [{"task": "math500"}],
+    })  # fmt: skip
+    prompts = tuple(Prompt(f"p{i}", "math500", "q", {}, split="test") for i in range(100))
+    tasks = {("math500", "test"): TaskData("math500", "test", "math500", prompts, ())}
+    measured = Measured({("L4", "math500"): 1000.0}, 600.0, None, None, "not measured")
+    cells = project(config, models, tasks, DOMAINS, samples, measured, RATES).cells
+    assert sorted(zip(cells.model, cells.decoder, strict=True)) == [
+        ("olmo3_7b_instruct/rlvr", "deployed"),
+        ("olmo3_7b_instruct/rlvr", "native"),
+        ("tulu3_8b/sft", "deployed"),
+    ]

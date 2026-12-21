@@ -189,6 +189,24 @@ def test_config_defaults_and_refusals() -> None:
         _config(decoders=["native", "native"])
 
 
+def test_a_model_can_run_a_subset_of_the_decoders() -> None:
+    cfg = _config(
+        decoders=["native", "deployed"],
+        models=[{"lineage": "cpu_smoke", "stage": "smoke", "decoders": ["deployed", "native"]}],
+    )
+    assert cfg.decoders_for(cfg.models[0]) == ("native", "deployed")  # the experiment's order
+    cfg = _config(
+        decoders=["native", "deployed"],
+        models=[{"lineage": "cpu_smoke", "stage": "smoke", "decoders": ["deployed"]}],
+    )
+    assert cfg.decoders_for(cfg.models[0]) == ("deployed",)
+    assert _config().decoders_for(_config().models[0]) == _config().decoders
+    with pytest.raises(ValidationError, match="does not list"):
+        _config(models=[{"lineage": "cpu_smoke", "stage": "smoke", "decoders": ["hot"]}])
+    with pytest.raises(ValidationError, match="non-empty and unique"):
+        _config(models=[{"lineage": "cpu_smoke", "stage": "smoke", "decoders": []}])
+
+
 def _data(n: int) -> TaskData:
     prompts = tuple(Prompt(f"p{i}", "math500", "q", split="test") for i in range(n))
     shots = tuple(Exemplar(f"s{i}", "a") for i in range(3))

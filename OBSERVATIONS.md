@@ -4,6 +4,32 @@ Results and surprises, dated. The first study results are the pilot's (2026-12-2
 entries are from Hub metadata, the literature check and pipeline smoke runs. Anything not
 checked first-hand is marked UNVERIFIED.
 
+## 2026-12-20: The staged configs resolve and render (D-060; no new results)
+
+- **Dry runs** (`python -m homog.generate --dry-run`, Hub reached for every SHA):
+  - core: 48 shards per model.
+  - rq3: 8 per checkpoint.
+  - rq5: 24 per model.
+  - replication: 18 per model and decoder, so 36 for the Olmo base.
+- **The step branches still resolve to the 2026-11-28 snapshot** (section D): `step_100`
+  b705ea628af0, `step_200` 71e18f5221e2, `step_300` aa8dffc0678e, `step_400` 2c2cf7cefa23.
+  Branches can move. Every record stores its `resolved_sha`.
+- **The step checkpoints render exactly like the final model** (`scripts/preview_inputs.py`):
+  - same system prompt, chat template and stop token ids;
+  - the same token budgets, with `<<<END OF INPUT>>>` at the same place.
+  The rendered files differ only in their revision lines.
+- **Replication inputs** render as in earlier previews.
+  - Tulu: `<|user|>` turns, stop id 128001.
+  - Think-SFT: its own Olmo system prompt (Q-008's caveat).
+  - Olmo base and Llama base: the 3-shot format.
+  - The longest base few-shot MATH-500 input on the 200 subset is 1,251 tokens, which leaves
+    2,845 new tokens (Q-012's per-format budget).
+- **Subsets nest on the real prompts.**
+  - rq3 and rq5 have identical 100s.
+  - Those 100 lie inside replication's MATH-500 200 and inside core.
+  - The pilot's 40 lie inside the 100 on all four tasks.
+- The four configs together are 48 queue jobs with distinct ids.
+
 ## 2026-12-20: Pilot results, Instruct-SFT vs Instruct (40 prompts per task, native, A100 40GB)
 
 - **Source and scope.**

@@ -235,7 +235,7 @@ def plan_model(
     `dry_run`.
     """
     _check_filter("decoder", opts.decoders, config.decoders)
-    decoders = [d for d in config.decoders if opts.decoders is None or d in opts.decoders]
+    decoders = [d for d in config.decoders_for(ref) if opts.decoders is None or d in opts.decoders]
     spec = resolve_model(ref, regs.models)
     plan = ModelPlan(spec=spec, resolved_sha=services.resolve_sha(spec.model_id, spec.revision))
     for fmt in spec.formats:

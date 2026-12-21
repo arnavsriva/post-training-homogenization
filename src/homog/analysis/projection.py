@@ -172,7 +172,7 @@ def project(
                         continue
                     lo, hi = min(r[0] for r in ranges), max(r[1] for r in ranges)
                     basis = f"range over {len(ranges)} pilot checkpoints"
-                for dec in config.decoders:
+                for dec in config.decoders_for(ref):
                     row: dict[str, Any] = {
                         "model": f"{ref.lineage}/{ref.stage or ref.checkpoint}",
                         "format": fmt,

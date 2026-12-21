@@ -1,0 +1,29 @@
+# Stage 2 of D-059 (adopted 2026-12-20): RQ3, diversity and token entropy across the RLVR run.
+# Four intermediate checkpoints (Hub branches of allenai/Olmo-3-7B-Instruct, D-019), native
+# only, on a seeded 100-prompt subset per task (subset_seed 0, the same prompts as rq5.yaml and
+# nested in replication.yaml's MATH-500 200; D-060). With the core stage's DPO (step 0) and
+# final (step 450) on the same prompts that gives six points: 0, 100, 200, 300, 400, 450.
+# The order runs 200 and 400 first, so a curve exists even if the budget stops after two.
+# 4 models x 400 prompts x 16 = 25,600 samples; 8-10 A100 units (D-059).
+# Seed it only after the core stage's re-projection (D-059).
+name: rq3
+backend: vllm
+seed: 20261130
+k: 16
+max_new_tokens: null
+max_model_len: 4096
+shard_size: 50
+entropy_topk: 20
+entropy_threshold: 1.0
+decoders: [native]
+models:
+  - {lineage: olmo3_7b_instruct, checkpoint: step_200}
+  - {lineage: olmo3_7b_instruct, checkpoint: step_400}
+  - {lineage: olmo3_7b_instruct, checkpoint: step_100}
+  - {lineage: olmo3_7b_instruct, checkpoint: step_300}
+tasks:
+  - {task: humanevalplus, n_prompts: 100}
+  - {task: mbppplus, n_prompts: 100}
+  - {task: math500, n_prompts: 100}
+  - {task: noveltybench, split: curated}
+vllm: {gpu_memory_utilization: 0.90, enforce_eager: false}

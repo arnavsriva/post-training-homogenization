@@ -95,6 +95,17 @@ def test_select_subset_is_seeded_ordered_and_complete_when_unbounded() -> None:
     assert select_subset(ps, 500, 0) == ps
 
 
+@pytest.mark.parametrize("n_all", [161, 375, 497])
+def test_the_staged_subsets_nest(n_all: int) -> None:
+    """rq3/rq5's 100 prompts lie inside replication's MATH-500 200 (D-060). random.sample
+    draws both from the same pool sequence for populations up to 1,045, so the first 100 picks
+    of the 200 are the 100."""
+    ps = _prompts(n_all)
+    s100 = {p.id for p in select_subset(ps, 100, subset_seed=0)}
+    s200 = {p.id for p in select_subset(ps, 200, subset_seed=0)}
+    assert len(s100) == 100 and s100 <= s200
+
+
 def test_read_rows_parquet_and_jsonl(tmp_path: Path) -> None:
     pq.write_table(pa.table({"id": ["a"], "prompt": ["x"]}), tmp_path / "d.parquet")
     (tmp_path / "d.jsonl").write_text(json.dumps({"id": "b", "prompt": "y"}) + "\n\n")

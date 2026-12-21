@@ -84,21 +84,29 @@ def test_experiment_jobs_one_per_stage_and_model():
     assert smoke[0].resource == "cpu" and not smoke[0].large_model  # transformers on CPU
 
 
-def test_main_config_covers_the_core_checkpoints():
-    jobs = experiment_jobs(REPO / "configs/experiments/main.yaml", REPO)
-    gen = [j.model for j in jobs if j.kind == "generate"]
-    assert gen == [
-        "olmo3_7b_instruct/base",
-        "olmo3_7b_instruct/sft_think_warmstart",
-        "olmo3_7b_instruct/sft",
-        "olmo3_7b_instruct/dpo",
-        "olmo3_7b_instruct/rlvr",
-        "tulu3_8b/base",
-        "tulu3_8b/sft",
-        "tulu3_8b/dpo",
-        "tulu3_8b/rlvr",
-    ]
-    assert len(jobs) == 27 and all(j.large_model for j in jobs if j.kind == "generate")
+def test_the_staged_configs_follow_d059():
+    stages = {
+        "core": ["olmo3_7b_instruct/sft", "olmo3_7b_instruct/dpo", "olmo3_7b_instruct/rlvr"],
+        "rq3": [f"olmo3_7b_instruct/step_{s}" for s in (200, 400, 100, 300)],
+        "rq5": ["olmo3_7b_instruct/rlvr", "olmo3_7b_instruct/sft", "olmo3_7b_instruct/dpo"],
+        "replication": [
+            "tulu3_8b/base",
+            "tulu3_8b/sft",
+            "tulu3_8b/dpo",
+            "tulu3_8b/rlvr",
+            "olmo3_7b_instruct/base",
+            "olmo3_7b_instruct/sft_think_warmstart",
+        ],
+    }
+    ids: list[str] = []
+    for name, models in stages.items():
+        jobs = experiment_jobs(REPO / f"configs/experiments/{name}.yaml", REPO)
+        assert [j.model for j in jobs if j.kind == "generate"] == models
+        assert len(jobs) == 3 * len(models)
+        assert all(j.large_model and j.resource == "gpu" for j in jobs if j.kind == "generate")
+        ids += [j.id for j in jobs]
+    assert len(ids) == len(set(ids)) == 48  # the four stages can share one queue
+    assert not (REPO / "configs/experiments/main.yaml").exists()  # replaced by D-059
 
 
 def test_seed_is_idempotent_and_files_are_readable(tmp_path):

@@ -367,7 +367,7 @@ def render_pilot(
 ) -> str:
     """The pilot section of the report, as text to paste back."""
     labels = [samples.loc[samples.model == m, "label"].iloc[0] for m in order]
-    lines = [f"== Pilot: {run} =="]
+    lines = [f"== Run: {run} =="]
     lines.append("checkpoints: " + "; ".join(
         f"{lab}{' (baseline)' if i == 0 else ''}" for i, lab in enumerate(labels)))  # fmt: skip
     lines.append(f"samples {len(samples):,}; verdicts {len(verdicts):,}; metric records "
@@ -384,10 +384,21 @@ def render_pilot(
         lines.append(f"total logged units: {total:.2f}")
     conf = f"{settings.aggregate.confidence:.0%}"
     for dec in decoders:
-        comps = comparisons(samples, verdicts, metric_records, order, domains, settings, dec)
+        # Only the models that ran this decoder (a model may run a subset, D-060).
+        ran = set(samples.loc[samples.decoder == dec, "model"])
+        dec_order = [m for m in order if m in ran]
+        if not dec_order:
+            continue
+        dec_labels = [lab for m, lab in zip(order, labels, strict=True) if m in ran]
+        comps = comparisons(samples, verdicts, metric_records, dec_order, domains, settings, dec)
         lines.append(
             f"-- {dec}: value [{conf} CI] per checkpoint, and the difference from "
-            f"{labels[0]} [{conf} paired CI over prompts]; * = CI excludes 0 --"
+            f"{dec_labels[0]} [{conf} paired CI over prompts]; * = CI excludes 0 --"
         )
-        lines.append(format_comparisons(comps, labels))
+        lines.append(format_comparisons(comps, dec_labels))
+    if not verdicts or not metric_records:
+        lines.append(
+            "(pass@k and diversity need the run's verify and metrics jobs; until they are done "
+            "only token entropy is compared)"
+        )
     return "\n".join(lines)
