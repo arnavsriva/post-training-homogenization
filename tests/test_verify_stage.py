@@ -185,9 +185,15 @@ def test_cli_filters_usage_log_and_table(tmp_path: Path, capsys) -> None:
     printed = capsys.readouterr().out
     assert f"{UNIT}: 2 new of 2 shards, 6 verdicts" in printed
     assert "wrong_answer" in printed and "no_code" in printed
-    (event,) = read_usage(out / USAGE_FILE)
+    event, tolerant = read_usage(out / USAGE_FILE)  # D-080's sensitivity follows by default
     assert event["event"] == "verify" and event["verdicts"] == 6
     assert event["outcomes"] == {"pass": 2, "wrong_answer": 2, "no_code": 2}
+    assert tolerant["event"] == "verify_name_tolerant" and tolerant["verdicts"] == 0
+    assert (out / "verdicts" / "exp_name_tolerant").is_dir()
+    with pytest.raises(SystemExit, match="exclude"):
+        verify_main([*argv, "--name-tolerant", "--skip-name-tolerant"], load_prompts=loader)
+    assert verify_main([*argv, *model, "--skip-name-tolerant"], load_prompts=loader) == 0
+    assert [e["event"] for e in read_usage(out / USAGE_FILE)][2:] == ["verify"]
 
 
 FAKE_CLI = Path(__file__).resolve().parent / "verify_fakes.py"

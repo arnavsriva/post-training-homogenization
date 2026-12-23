@@ -353,3 +353,27 @@ def extract_last_complete(
     if _ANY_DEF.search(response):
         return _fail("missing_entry_point", "bare", 0, f"no `def {entry_point}`")
     return _fail("no_code", "bare", 0, "no function definition")
+
+
+# The name-tolerant sensitivity (D-080, the author's Q-017 decision): a function whose name
+# matches the entry point up to case and underscores ("differ_at_one_bit_pos" for
+# "differ_At_One_Bit_Pos"). The primary grade keeps EvalPlus' exact names.
+NAME_TOLERANT_VERSION = "name-tolerant-1"
+_DEF_NAME = re.compile(r"^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(", re.M)
+
+
+def _loose(name: str) -> str:
+    return name.replace("_", "").lower()
+
+
+def entry_point_variant(text: str, entry_point: str) -> str | None:
+    """The last function name in `text` that equals `entry_point` up to case and underscores
+    but not exactly; None if there is none."""
+    names = [m.group(1) for m in _DEF_NAME.finditer(unglue_fences(text))]
+    hits = [n for n in names if n != entry_point and _loose(n) == _loose(entry_point)]
+    return hits[-1] if hits else None
+
+
+def rename_entry_point(text: str, variant: str, entry_point: str) -> str:
+    """`text` with every whole-word use of `variant` (its definition, recursive calls) renamed."""
+    return re.sub(rf"\b{re.escape(variant)}\b", entry_point, text)

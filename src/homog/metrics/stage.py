@@ -61,7 +61,7 @@ from homog.verify.truncation import GRADING_POLICY, graded_record
 
 log = logging.getLogger("homog.metrics")
 
-METRICS_VERSION = "metrics-2"  # bump when a metric's definition changes (2: D-070)
+METRICS_VERSION = "metrics-3"  # bump when a metric's definition changes (2: D-070; 3: D-079)
 
 
 def metric_dir(root: Path, unit: GenUnit) -> Path:

@@ -143,6 +143,12 @@ def metrics_report(
     per_cell: dict[tuple[str, ...], dict[str, Mapping[str, Any]]] = {}
     for r in records:
         per_cell.setdefault(_cell(r), {})[r["prompt_id"]] = r
+    # D-079: the share of each cell's samples with no answer, left out of answer-level views
+    no_answer = {
+        c: sum(r.get("n_no_answer", 0) for r in rs.values())
+        / max(1, sum(r.get("n_samples", 0) for r in rs.values()))
+        for c, rs in per_cell.items()
+    }
     groups: dict[tuple[str, str], list[tuple[str, ...]]] = {}
     for key in sorted(per_cell):
         groups.setdefault(key[:2], []).append(key)
@@ -197,6 +203,7 @@ def metrics_report(
                         "lc_lo": est.adjusted_ci[0, j],
                         "lc_hi": est.adjusted_ci[1, j],
                         "mean_chars": float(chars[j]),
+                        "no_answer_share": no_answer[c],
                         "slope_per_log_char": est.slope,
                         "slope_lo": est.slope_ci[0],
                         "slope_hi": est.slope_ci[1],
@@ -228,6 +235,7 @@ def print_report(report: pd.DataFrame) -> None:
                     _ci(*v) for v in zip(g.length_controlled, g.lc_lo, g.lc_hi, strict=True)
                 ],
                 "chars": [("n/a" if np.isnan(v) else f"{v:.0f}") for v in g["mean_chars"]],
+                "no answer": [f"{v:.1%}" for v in g["no_answer_share"]],
                 "slope/log-char": [
                     ("n/a" if np.isnan(v) else f"{v:.3f}") for v in g["slope_per_log_char"]
                 ],
@@ -239,5 +247,7 @@ def print_report(report: pd.DataFrame) -> None:
     print(
         "\npaired/defined: prompts where the metric is defined in every cell of the group / in"
         " this cell. Length control: ANCOVA on log characters with prompt and cell effects"
-        " (D-051); n/a when the fit has too few residual degrees of freedom."
+        " (D-051); n/a when the fit has too few residual degrees of freedom. no answer: the"
+        " cell's share of samples with a blank answer, left out of the answer-level metrics"
+        " (D-079)."
     )

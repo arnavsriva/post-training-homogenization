@@ -46,7 +46,12 @@ from homog.generate.shards import (
 )
 from homog.models.registry import REASONING_FORMATS, AnswerRule, DatasetEntry, DatasetRegistry
 from homog.tasks.prompts import Prompt
-from homog.verify.code_extract import LAST_COMPLETE_VERSION
+from homog.verify.code_extract import (
+    LAST_COMPLETE_VERSION,
+    NAME_TOLERANT_VERSION,
+    entry_point_variant,
+    rename_entry_point,
+)
 from homog.verify.config import GradingSettings
 from homog.verify.records import VERIFIER_OF_TASK, Judgement, VerdictRecord, status_of
 from homog.verify.truncation import (
@@ -109,6 +114,23 @@ def task_split(task_dir: str, datasets: DatasetRegistry) -> tuple[str, str]:
 
 def verdict_dir(root: Path, unit: GenUnit) -> Path:
     return root / VERDICTS_DIR / unit.rel
+
+
+NAME_TOLERANT_SUFFIX = "_name_tolerant"  # verdicts/<run>_name_tolerant/... (D-080)
+
+
+def name_tolerant_dir(root: Path, unit: GenUnit) -> Path:
+    return (
+        root / VERDICTS_DIR / f"{unit.run}{NAME_TOLERANT_SUFFIX}" / unit.rel.relative_to(unit.run)
+    )
+
+
+def _missing_entry_point(v: Mapping[str, Any]) -> bool:
+    """Graded missing_entry_point, also when D-045 turned it into truncated_no_answer."""
+    return v["outcome"] == "missing_entry_point" or (
+        v["outcome"] == "truncated_no_answer"
+        and (v.get("error") or "").startswith("missing_entry_point")
+    )
 
 
 @dataclass(frozen=True)
@@ -309,6 +331,90 @@ def verify_unit(
 PromptLoader = Callable[[DatasetEntry, str], list[Prompt]]
 
 
+def name_tolerant_unit(
+    unit: GenUnit,
+    root: Path,
+    verifier: Verifier,
+    entry: DatasetEntry,
+    split: str,
+    prompts: Mapping[str, Prompt],
+    opts: VerifyOptions,
+    grading: GradingSettings = NO_EXTRA_STOPS,
+    answer_rule: AnswerRule | None = None,
+) -> UnitResult:
+    """D-080's sensitivity for one code unit: every sample its verdicts grade as a missing entry
+    point is graded again with a function named like the entry point up to case and underscores
+    renamed to it. Writes only those samples, as full verdict rows plus `name_variant` and
+    `primary_outcome`, to verdicts/<run>_name_tolerant/, one shard per verdict shard. The primary
+    verdicts are not touched; verify them first."""
+    start = time.monotonic()
+    result = UnitResult(unit.label, verifier.name)
+    primary_dir = verdict_dir(root, unit)
+    if not (primary_dir / MANIFEST).exists():
+        log.warning("%s: not verified yet; run python -m homog.verify first", unit.label)
+        return result
+    primary = json.loads((primary_dir / MANIFEST).read_text(encoding="utf-8"))
+    out = name_tolerant_dir(root, unit)
+    if opts.recompute and not opts.dry_run and out.exists():
+        log.info("%s: --recompute deletes %s", unit.label, out)
+        shutil.rmtree(out)
+    fp = {
+        "name_tolerant": NAME_TOLERANT_VERSION,
+        "verdict_fingerprint_hash": primary["fingerprint_hash"],
+    }
+    manifest = open_unit(out, fp, create=not opts.dry_run)
+    if not opts.dry_run:
+        remove_stale_tmp(out)
+    extra_stops = grading.extra_stops(entry.task)
+    gen_manifest = json.loads((unit.path / MANIFEST).read_text(encoding="utf-8"))
+    for key in sorted(primary["shards"]):
+        index = int(key)
+        ids = list(primary["shards"][key]["prompt_ids"])
+        if not shard_is_complete(primary_dir, primary, index, ids):
+            continue
+        result.n_shards += 1
+        source = {"verdict_jsonl_sha256": primary["shards"][key]["jsonl"]["sha256"]}
+        if (
+            shard_is_complete(out, manifest, index, ids)
+            and manifest["shards"][key].get("source") == source
+        ):
+            continue
+        result.n_new += 1
+        if opts.dry_run:
+            continue
+        if not shard_is_complete(
+            unit.path, gen_manifest, index, gen_manifest["shards"][key]["prompt_ids"]
+        ):
+            raise RuntimeError(f"{unit.label}: generation shard {key} is incomplete")
+        gen = read_jsonl(shard_paths(unit.path, index)[0])
+        picked = []
+        for v in read_jsonl(shard_paths(primary_dir, index)[0]):
+            if not _missing_entry_point(v):
+                continue
+            g = graded_record(gen[v["generation_row"]], extra_stops, answer_rule)
+            ep = prompts[v["prompt_id"]].metadata["entry_point"]
+            variant = entry_point_variant(g["text"], ep)
+            if variant is not None:
+                picked.append(
+                    (v, {**g, "text": rename_entry_point(g["text"], variant, ep)}, variant)
+                )
+        judgements = verifier.verify([g for _, g, _ in picked], prompts)
+        rows = [
+            {
+                **verdict_row(g, v["generation_row"], index, apply_policy(j, g["truncated"]),
+                              verifier),
+                "name_variant": variant,
+                "primary_outcome": v["outcome"],
+            }
+            for (v, g, variant), j in zip(picked, judgements, strict=True)
+        ]  # fmt: skip
+        write_shard(out, manifest, index, ids, rows, None, _now(), extra={"source": source})
+        result.n_verdicts += len(rows)
+        result.outcomes.update(r["outcome"] for r in rows)
+    result.wall_s = time.monotonic() - start
+    return result
+
+
 def verify_run(
     root: Path,
     run: str,
@@ -319,9 +425,11 @@ def verify_run(
     select: Callable[[GenUnit, str], bool] = lambda unit, task: True,
     grading: GradingSettings = NO_EXTRA_STOPS,
     rule_of: Callable[[GenUnit], AnswerRule | None] = lambda unit: None,
+    name_tolerant: bool = False,
 ) -> list[UnitResult]:
     """Verify every selected unit of a run that has a verifier (NoveltyBench has none).
-    `rule_of` gives a unit's grading rule (D-077; None: its prompt format's)."""
+    `rule_of` gives a unit's grading rule (D-077; None: its prompt format's). `name_tolerant`
+    runs D-080's sensitivity on the code units instead (homog.verify.stage.name_tolerant_unit)."""
     prompt_cache: dict[tuple[str, str], dict[str, Prompt]] = {}
     verifiers: dict[str, Verifier] = {}
     results = []
@@ -334,14 +442,17 @@ def verify_run(
             if kind is None:
                 log.info("%s: no verifier for %s (open-ended; scored apart)", unit.label, task)
                 continue
+            if name_tolerant and kind != "code":
+                continue
             entry = datasets.get(task)
             if (task, split) not in prompt_cache:
                 prompt_cache[(task, split)] = {p.id: p for p in load_prompts(entry, split)}
             if kind not in verifiers:
                 verifiers[kind] = make_verifier(kind)
             prompts = prompt_cache[(task, split)]
-            r = verify_unit(unit, root, verifiers[kind], entry, split, prompts, opts, grading,
-                            rule_of(unit))  # fmt: skip
+            run_unit = name_tolerant_unit if name_tolerant else verify_unit
+            r = run_unit(unit, root, verifiers[kind], entry, split, prompts, opts, grading,
+                         rule_of(unit))  # fmt: skip
             log.info(
                 "%s: %d new of %d shards, %d verdicts %s (%.1fs)",
                 unit.label, r.n_new, r.n_shards, r.n_verdicts, dict(r.outcomes), r.wall_s,

@@ -78,6 +78,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--answer-rule", choices=("model", "format", *ANSWER_RULES), default="model",
                    help="grading rule: the model's (models.yaml; default), the prompt format's, "
                    "or this one for every selected unit (D-077)")  # fmt: skip
+    p.add_argument(
+        "--name-tolerant",
+        action="store_true",
+        help="only D-080's sensitivity (by default it follows the primary pass): regrade missing "
+        "entry points named like the entry point up to case and underscores, into "
+        "verdicts/<run>_name_tolerant/",
+    )
+    p.add_argument("--skip-name-tolerant", action="store_true",
+                   help="the primary verdicts only, without D-080's sensitivity")  # fmt: skip
     return p
 
 
@@ -178,7 +187,6 @@ def main(argv: Sequence[str] | None = None, load_prompts: PromptLoader | None = 
         # one worker: check in this process's main thread (math-verify's timeouts need it)
         return MathVerifier(settings.math, args.workers if args.workers > 1 else 0)
 
-    start = time.monotonic()
     rules = answer_rules(args.config, config_dir)
 
     def rule_of(unit: GenUnit) -> AnswerRule | None:
@@ -188,29 +196,40 @@ def main(argv: Sequence[str] | None = None, load_prompts: PromptLoader | None = 
             return args.answer_rule  # type: ignore[return-value]
         return rules.get(unit.model_dir)
 
-    results = verify_run(
-        root, config.name, datasets, load_prompts, make_verifier, opts, select, settings.grading,
-        rule_of,
-    )  # fmt: skip
-    wall = time.monotonic() - start
-    for r in results:
-        verb = "pending" if args.dry_run else "new"
-        print(f"{r.unit}: {r.n_new} {verb} of {r.n_shards} shards, {r.n_verdicts} verdicts")
-    if args.dry_run:
+    if args.name_tolerant and args.skip_name_tolerant:
+        raise SystemExit("--name-tolerant and --skip-name-tolerant exclude each other")
+    passes = [args.name_tolerant]  # True: D-080's sensitivity
+    if not args.name_tolerant and not args.skip_name_tolerant and not args.dry_run:
+        passes.append(True)  # it follows the primary pass (code units only)
+    for tolerant in passes:
+        start = time.monotonic()
+        results = verify_run(
+            root, config.name, datasets, load_prompts, make_verifier, opts, select,
+            settings.grading, rule_of, tolerant,
+        )  # fmt: skip
+        wall = time.monotonic() - start
+        label = " (D-080 name-tolerant)" if tolerant else ""
+        for r in results:
+            verb = "pending" if args.dry_run else "new"
+            print(f"{r.unit}{label}: {r.n_new} {verb} of {r.n_shards} shards, "
+                  f"{r.n_verdicts} verdicts")  # fmt: skip
+        if args.dry_run:
+            return 0
+        outcomes: Counter[str] = Counter()
+        for r in results:
+            outcomes.update(r.outcomes)
+        UsageLog(usage_path(root), detect_device(), None).log(
+            "verify_name_tolerant" if tolerant else "verify",
+            wall,
+            run=config.name,
+            units=len(results),
+            new_shards=sum(r.n_new for r in results),
+            verdicts=sum(r.n_verdicts for r in results),
+            outcomes=dict(outcomes),
+            workers=args.workers,
+        )
+    if args.name_tolerant:
         return 0
-    outcomes: Counter[str] = Counter()
-    for r in results:
-        outcomes.update(r.outcomes)
-    UsageLog(usage_path(root), detect_device(), None).log(
-        "verify",
-        wall,
-        run=config.name,
-        units=len(results),
-        new_shards=sum(r.n_new for r in results),
-        verdicts=sum(r.n_verdicts for r in results),
-        outcomes=dict(outcomes),
-        workers=args.workers,
-    )
     table = verdict_counts(load_verdicts(root / VERDICTS_DIR / config.name))
     if not table.empty:
         with pd.option_context("display.width", 250, "display.max_columns", 40):

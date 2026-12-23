@@ -2360,6 +2360,90 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - **Detecting resumed reasoning with a phrase list**: fragile. It is used only for the
     estimate above.
 
+### D-079 Samples with no answer are left out of the answer-level metrics, with their share reported. ADOPTED (the author's Q-016 decision, 2026-12-23)
+
+- **Rule**: a sample whose graded answer is blank has no answer. That covers a reasoning
+  sample cut off before its reasoning ended (D-070, D-078) and a finished sample that answered
+  nothing. It is left out of every answer-level view, as code already left out samples without
+  a program:
+  - the semantic view of math and NoveltyBench (Vendi, cosine distance);
+  - NoveltyBench's lexical and template metrics and its partition (`distinct_classes`).
+- A response view with fewer than 2 answers has no diversity to measure, so its metrics are
+  None for that prompt (`MIN_ANSWERS`). The paired design (D-046) then drops the prompt from
+  that metric's comparison group, which `coverage` shows.
+- The whole-output view keeps every sample: `token_entropy` and the appendix `full_*` metrics.
+- **Reported**: each prompt's metric record carries `n_no_answer` and `answered_idx`; the
+  partition labels align with `answered_idx`. `metrics_report` adds `no_answer_share` per cell
+  (its share of samples with no answer), and `print_report` shows it as `no answer`.
+- **Why**: blank strings are identical, so they read as homogeneity. That would make a cell
+  look less diverse the more it truncates: 40-41% of the RL-Zero Math samples, and Think-SFT's
+  truncated samples.
+- **Wiring**: `homog.metrics.prompt_metrics` (`answered`, `MIN_ANSWERS`);
+  `homog.analysis.diversity_summary`. `METRICS_VERSION` is now `metrics-3`, so units computed
+  under `metrics-2` need `--recompute`. Only the pilot has metrics (on Drive); the Modal Volume
+  has none.
+- **Rejected**:
+  - Keeping blank answers in, as identical texts: it measures truncation, not diversity.
+  - Grading a cut-off sample's lenient text for metrics: D-078 says it never reached its answer.
+
+### D-080 Exact entry-point names stay primary; a name-tolerant regrade is the sensitivity, reported once. ADOPTED (the author's Q-017 decision, 2026-12-23)
+
+- **Primary**: unchanged. The function must have the entry point's exact name, as in EvalPlus'
+  harness (D-041), so the numbers stay comparable to published MBPP+ results.
+- **Sensitivity** (`homog.verify.stage.name_tolerant_unit`):
+  - Samples it covers: those graded `missing_entry_point`, also when D-045 turned that into
+    `truncated_no_answer` (the reason is kept in `error`).
+  - Each is regraded if its graded text defines a function whose name equals the entry point up
+    to case and underscores (`differ_at_one_bit_pos` for `differ_At_One_Bit_Pos`). That name is
+    renamed to the entry point at every whole-word use (definition and recursive calls).
+  - The same verifier and rules apply (D-045, D-077, D-078). A sample cut off in its reasoning
+    has no answer to rename.
+  - Another name is not a variant (`remove_first_last_char` for `remove_Occ`, `row_sum_sort` for
+    `sort_matrix`), and stays a fail.
+- **Output**: `verdicts/<run>_name_tolerant/`, mirroring the verdict units, with only the
+  regraded samples. Each row is a full verdict row plus `name_variant` and `primary_outcome`.
+  - The fingerprint is `name-tolerant-1` plus the primary unit's fingerprint hash. A shard is
+    redone when its primary verdict shard changes.
+  - The primary verdicts are never touched.
+- **Runs**: `python -m homog.verify` runs it after the primary pass, on code units, so the
+  queue's verify jobs produce it with no change to the queue. `--name-tolerant` runs only it, on
+  verdicts already built; `--skip-name-tolerant` leaves it out. A job's completion does not
+  need it. `sync_results.py` copies the folder (`run_prefixes`).
+- **Report**: `scripts/summarize_verdicts.py --name-tolerant <output_root>/verdicts/<run>_name_tolerant`
+  prints the counts and pass@k both ways, with the paired difference
+  (`homog.analysis.name_tolerance`, `homog.analysis.sensitivity`).
+- **Results (2026-12-23, laptop, CPU)**: MBPP+ only; HumanEval+ has no variants.
+
+  | Checkpoint | Decoder | Missing entry point | Variants | Pass once renamed | pass@1 exact -> tolerant, difference [95% paired CI] |
+  |---|---|---|---|---|---|
+  | Llama 3.1 8B base | native | 294 | 68 | 18 | 32.5 -> 32.8, +0.3 [+0.2, +0.5] |
+  | Tulu 3 SFT | native | 847 | 264 | 104 | 45.6 -> 47.3, +1.7 [+1.1, +2.5] |
+  | Tulu 3 SFT | deployed | 572 | 215 | 87 | 53.9 -> 55.4, +1.5 [+0.8, +2.2] |
+  | Tulu 3 DPO | native | 1,446 | 569 | 249 | 46.9 -> 51.1, +4.2 [+2.6, +5.9] |
+  | Tulu 3 DPO | deployed | 1,408 | 590 | 277 | 48.1 -> 52.8, +4.6 [+2.8, +6.6] |
+  | Tulu 3 final | native | 1,420 | 624 | 280 | 47.5 -> 52.2, +4.7 [+3.0, +6.5] |
+  | Tulu 3 final | deployed | 1,380 | 634 | 292 | 48.8 -> 53.7, +4.9 [+3.0, +6.9] |
+  | Olmo 3 RL-Zero Code | native | 263 | 75 | 60 | 35.6 -> 36.6, +1.0 [+0.5, +1.6] |
+  | Olmo 3.1 RL-Zero Code | native | 140 | 52 | 45 | 37.6 -> 38.4, +0.8 [+0.4, +1.2] |
+  | Olmo 3 Instruct RL steps 050-400 | native | 331-429 | 130-146 | 58-74 | +2.4 to +3.1 (150 prompts) |
+
+  - Samples: 6,000 per Tulu and RL-Zero cell (375 prompts x 16), 2,400 per RL step (150 x 16).
+    pass@k uses 374 prompts for MBPP+ (one reference fails on macOS, D-044).
+  - pass@16 moves by 0 to +5.6 points (Tulu final deployed the most).
+  - **For RQ1**: Tulu's SFT -> DPO change in native MBPP+ pass@1 is +1.3 points with exact
+    names and +3.8 name-tolerant (point estimates; the transition's own CI is not computed
+    here). The exact-name grade understates the DPO step's gain but does not flip its sign.
+  - **For RQ3**: the variant share is flat across the RL steps (5.4-6.1% of samples), so it
+    does not drive the trajectory.
+- **Rejected**:
+  - (b) as the primary grade: it departs from EvalPlus and from published MBPP+ numbers.
+  - A broader rule, such as taking the only function a response defines, or a descriptive
+    rename: responses also define helpers and `test_<entry point>` functions, so the answer
+    would be a guess. The assert in the prompt names the function, so using that name is part
+    of the task.
+  - Rewriting the primary verdicts in place: one record would hold two grades, and the
+    fingerprints of finished units would change.
+
 ## C. Open questions that need the author (2026-11-28)
 
 - **Q-001 Truncation at 4096 tokens.** Olmo 3 Instruct ships `max_new_tokens` 32768 and the
@@ -2601,6 +2685,7 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
     the RL-Zero Math cells (40-41%). Before D-078 it covered Think-SFT's truncated samples only.
   - **Proposal**: leave samples with no answer out of the answer-level views, as code does, and
     report their share next to each metric. Needs the author; nothing computes metrics yet.
+  - **RESOLVED 2026-12-23 by the author: adopt the proposal; D-079.**
 - **Q-017 Tulu renames MBPP+ functions to snake_case (added 2026-12-23, D-041).**
   - In the first real verdicts, `missing_entry_point` is 14% (SFT), 24% (DPO) and 24% (final)
     of Tulu's native MBPP+ samples. The model writes `differ_at_one_bit_pos` where the task's
@@ -2614,6 +2699,10 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - **Proposal**: (a) for the main numbers, with (b) reported once, because the DPO step looks
     like it raises the renaming rate (SFT 847 against DPO 1,446 of 6,000), which RQ1 would
     otherwise read as a quality loss. Needs the author.
+  - **RESOLVED 2026-12-23 by the author: adopt the proposal; D-080.** Correction: the counts
+    above are all of `missing_entry_point`. Only 264 (SFT), 569 (DPO) and 624 (final) of them
+    are case or underscore variants; the rest use another name (`remove_first_last_char` for
+    `remove_Occ`), which stays a fail under both grades.
 
 ---
 

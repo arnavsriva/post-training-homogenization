@@ -58,7 +58,8 @@ def shard_files(key: str, entry: dict[str, Any]) -> list[tuple[str, dict[str, An
 
 def run_prefixes(run: str) -> list[str]:
     """Where a run's results live in the output root."""
-    return [run, f"verdicts/{run}", f"metrics/{run}", f"checks/{run}", f"reruns/{run}"]
+    return [run, f"verdicts/{run}", f"verdicts/{run}_name_tolerant", f"metrics/{run}",
+            f"checks/{run}", f"reruns/{run}"]  # fmt: skip
 
 
 def sha256_file(path: Path, chunk: int = 1 << 20) -> str:

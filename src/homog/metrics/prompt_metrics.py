@@ -10,6 +10,11 @@ What each metric family sees (configs/metrics.yaml `tasks`):
     a stop string for base few-shot, D-045). Truncated samples are kept (D-045: never dropped).
   - lexical and template (distinct-n, Self-BLEU, compression ratios, POS distinct-n) and the
     NoveltyBench partition: the graded responses of the open-ended task.
+  - Samples with no answer (a blank graded answer: cut off inside the reasoning, D-070/D-078, or
+    finished blank) are left out of every answer-level view, as code leaves out samples without
+    a program (D-079, the author's Q-016 decision); `n_no_answer` records how many. A response
+    view needs >= 2 answers, else its metrics are None. The whole-output view (`full_*`,
+    `token_entropy`) keeps every sample.
   - strategy, code and math: the correct samples only (verdict status `pass`; prompts whose
     reference solution failed on the verifying machine are left out, as in pass@k). Code
     counts distinct normalized syntax trees and average-linkage clusters of the normalized
@@ -122,10 +127,18 @@ def program_view(sample: Sample) -> str | None:
         return None
 
 
+MIN_ANSWERS = 2  # a response view with fewer answers has no diversity to measure (D-079)
+
+
+def answered(samples: Sequence[Sample]) -> list[Sample]:
+    """Samples whose graded answer is not blank (D-079)."""
+    return [s for s in samples if s.text.strip()]
+
+
 def semantic_view(samples: Sequence[Sample], task: TaskMetrics) -> list[tuple[int, str]]:
     """(sample_idx, text) of the samples the semantic metrics see."""
     if task.view == "response":
-        return [(s.sample_idx, s.text) for s in samples]
+        return [(s.sample_idx, s.text) for s in answered(samples)]
     return [(s.sample_idx, t) for s in samples if (t := program_view(s)) is not None]
 
 
@@ -183,30 +196,40 @@ def prompt_metrics(
     labels: dict[str, list[int]] = {}
 
     sem = semantic_view(samples, task)
-    if sem:
+    if sem and (task.view != "response" or len(sem) >= MIN_ANSWERS):
         emb = vectors(sem_view, [t for _, t in sem])
         metrics["vendi"] = vendi_score(emb)
         metrics["cosine_distance"] = mean_pairwise_cosine_distance(emb)
     else:
         metrics["vendi"] = metrics["cosine_distance"] = None
 
-    texts = [s.text for s in samples]
+    answers = answered(samples)
+    texts = [s.text for s in answers]
+    enough_answers = len(texts) >= MIN_ANSWERS
     if task.lexical:
         lex = settings.lexical
-        for n in lex.distinct_n:
-            metrics[f"distinct_{n}"] = distinct_n(texts, n)
-        metrics["self_bleu"] = self_bleu(texts, lex.self_bleu_max_n)
-        metrics["compression_ratio"] = compression_ratio(texts)
-        if tags is None:
-            raise ValueError("lexical metrics need a tagger")
-        tag_lists = tags(texts)
-        metrics["pos_compression_ratio"] = pos_compression_ratio(tag_lists)
-        metrics[f"pos_distinct_{lex.pos_ngram_n}"] = pos_distinct_n(tag_lists, lex.pos_ngram_n)
+        names = [*(f"distinct_{n}" for n in lex.distinct_n), "self_bleu", "compression_ratio",
+                 "pos_compression_ratio", f"pos_distinct_{lex.pos_ngram_n}"]  # fmt: skip
+        if not enough_answers:
+            metrics.update(dict.fromkeys(names))
+        else:
+            for n in lex.distinct_n:
+                metrics[f"distinct_{n}"] = distinct_n(texts, n)
+            metrics["self_bleu"] = self_bleu(texts, lex.self_bleu_max_n)
+            metrics["compression_ratio"] = compression_ratio(texts)
+            if tags is None:
+                raise ValueError("lexical metrics need a tagger")
+            tag_lists = tags(texts)
+            metrics["pos_compression_ratio"] = pos_compression_ratio(tag_lists)
+            metrics[f"pos_distinct_{lex.pos_ngram_n}"] = pos_distinct_n(tag_lists, lex.pos_ngram_n)
     if task.partition:
         if partition is None:
             raise ValueError("the partition metric needs a classifier")
-        labels["partition"] = partition(texts)
-        metrics["distinct_classes"] = len(set(labels["partition"]))
+        if enough_answers:
+            labels["partition"] = partition(texts)  # aligned with `answered_idx`
+            metrics["distinct_classes"] = len(set(labels["partition"]))
+        else:
+            metrics["distinct_classes"] = None
 
     whole = [s.whole for s in samples]
     ents = [s.entropy_mean for s in samples if s.entropy_mean is not None]
@@ -239,6 +262,8 @@ def prompt_metrics(
     return {
         "n_samples": len(samples),
         "n_truncated": sum(s.truncated for s in samples),
+        "n_no_answer": len(samples) - len(answers),  # left out of the answer-level views (D-079)
+        "answered_idx": [s.sample_idx for s in answers],
         "mean_tokens": float(np.mean([s.n_tokens for s in samples])) if samples else None,
         "semantic_idx": [i for i, _ in sem],
         "correct_idx": [i for i, _ in strat],

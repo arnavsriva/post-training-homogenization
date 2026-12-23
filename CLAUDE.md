@@ -92,6 +92,11 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   lenient grade (`lenient_status`, last complete answer in the cut-off text).
   `summarize_verdicts.py --reasoning-cutoff` prints the counts and the paired lenient pass@k
   difference (appendix).
+- Entry-point names (D-080, the author's Q-017 decision): code must use the exact entry-point
+  name (EvalPlus). The sensitivity, reported once, regrades functions named like it up to case
+  and underscores into `verdicts/<run>_name_tolerant/`. `homog.verify` runs it after the
+  primary pass (`--name-tolerant` alone, `--skip-name-tolerant`);
+  `summarize_verdicts.py --name-tolerant DIR` prints it.
 - Diversity metrics (D-046 to D-053): `python -m homog.metrics --config X.yaml [--model]
   [--task] [--decoding] [--limit N] [--device auto] [--recompute] [--dry-run]`. It reads
   generations and verdicts (verify first) and writes one record per prompt to
@@ -100,6 +105,8 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   bootstrap CIs; `scripts/summarize_metrics.py` reprints them.
   - Metrics: semantic (Vendi, cosine), lexical/template, NoveltyBench v1.0 classes, and
     strategy among correct solutions (AST hash and clusters for code, clusters for math).
+  - Samples with no answer (blank graded text) are left out of the answer-level views, and each
+    cell's share of them is reported (D-079, the author's Q-016 decision).
   - Settings and pinned embedders: `configs/metrics.yaml`.
   - Strategy thresholds are PROVISIONAL until the annotation study:
     `scripts/make_annotation_set.py` and `scripts/score_annotations.py` (Q-013).

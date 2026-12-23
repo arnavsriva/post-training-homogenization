@@ -4,6 +4,28 @@ Results and surprises, dated. The first study results are the pilot's (2026-12-2
 entries are from Hub metadata, the literature check and pipeline smoke runs. Anything not
 checked first-hand is marked UNVERIFIED.
 
+## 2026-12-23: D-080's name-tolerant regrade on the real verdicts; D-079 in the metrics
+
+- **Run** on the laptop (CPU): `python -m homog.verify --name-tolerant` for `core` and
+  `rl_trajectory`. It wrote `verdicts/<run>_name_tolerant/`: 20 code units for core and 12
+  for the trajectory.
+  - Pushed to the Modal Volume (adds only), together with core's 8 sanity-check reports, which
+    the last push had left out.
+  - `check_copies.py --modal`: both copies match (core 88 units, rl_trajectory 54).
+- **Variants are rare outside Tulu**:
+  - HumanEval+ has none: one in Olmo Instruct step 050, which fails anyway.
+  - Llama base: 68 samples (native); RL-Zero Code: 75 (Olmo 3) and 52 (3.1); the Olmo Instruct
+    RL steps: 130-146 of 2,400.
+- **Renamed samples fail often**: 39-47% of Tulu's variants pass once renamed (249 of 569 for
+  DPO native). The rest are wrong anyway.
+- **DPO about doubles the variant rate** (Tulu native: 264 for SFT, 569 for DPO, 624 for
+  final, of 6,000 samples).
+  - So the exact-name grade understates the SFT -> DPO change in MBPP+ pass@1: +1.3 points
+    exact, +3.8 tolerant (point estimates).
+  - The final RLVR step changes pass@1 by +0.6 exact and +1.1 tolerant.
+- **D-079 has not run on real data yet**: no metrics exist on the Volume. Only the pilot has
+  metric units, on Drive, under `metrics-2`.
+
 ## 2026-12-23: The first real verdicts (core and rl_trajectory); D-078's reasoning cutoff
 
 - **Built** on the laptop (CPU, macOS arm64, 8 workers) from the laptop copy:
@@ -41,12 +63,14 @@ checked first-hand is marked UNVERIFIED.
     RL-Zero Code's finished answers as empty.
   - Tulu's MATH-500 pass@1 matches the card within the loose bound (DPO 0.437-0.442 against
     0.420; final 0.458-0.464 against 0.437).
-- **Tulu renames MBPP+ functions** (Q-017):
+- **Tulu renames MBPP+ functions** (Q-017, resolved as D-080):
   - Of Tulu's MBPP+ extraction failures, 847 (SFT), 1,446 (DPO) and 1,420 (final) of 6,000
-    native samples are `missing_entry_point`.
-  - The model writes the function in snake_case (`differ_at_one_bit_pos` for
-    `differ_At_One_Bit_Pos`, `square_sum` for `square_Sum`). EvalPlus' tests call the exact
-    name, so these fail.
+    native samples are `missing_entry_point`. EvalPlus' tests call the exact name, so these
+    fail.
+  - Only 264, 569 and 624 of them are the same name in another case or with other underscores
+    (`differ_at_one_bit_pos` for `differ_At_One_Bit_Pos`). The rest name the function
+    themselves (`remove_first_last_char` for `remove_Occ`), although the prompt's assert shows
+    the name. Results in D-080.
 - **One MBPP+ prompt is dropped**: its reference solution fails on this machine, so pass@k uses
   374 of 375 prompts. Prompts with a failing reference are left out of pass@k (D-044).
 

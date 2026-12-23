@@ -544,3 +544,52 @@ def test_calibration_sets_label_every_pair_of_a_problem() -> None:
     assert len({r["pair_id"] for r in rows}) == len(rows)
     rows, gold = calibration_pairs("math")
     assert (len(rows), sum(gold.values())) == (42, 10)
+
+
+# --- samples with no answer (D-079) -----------------------------------------------------------
+
+MATH = TaskMetrics(view="response", embedder="text", strategy="math")
+NOVELTY = TaskMetrics(view="response", embedder="text", lexical=True, partition=True)
+
+
+def test_samples_with_no_answer_are_left_out_of_the_answer_views() -> None:
+    emb = FakeEmbedder()
+    texts = ["The answer is 1/2.", "", "Wait, the answer is 3.", "  "]
+    samples = [
+        Sample(i, t, 10, not t.strip(), status="pass" if t.strip() else "fail",
+               full_text="<think>long</think>" + t, entropy_mean=1.0)
+        for i, t in enumerate(texts)
+    ]  # fmt: skip
+    out = prompt_metrics(samples, MATH, SETTINGS, vectors_of(emb))
+    assert out["n_no_answer"] == 2 and out["answered_idx"] == [0, 2]
+    assert out["semantic_idx"] == [0, 2]
+    assert out["metrics"]["vendi"] == pytest.approx(2.0, abs=0.1)  # not pulled down by blanks
+    assert out["metrics"]["token_entropy"] == 1.0  # the whole output keeps every sample
+    one = prompt_metrics(samples[:2], MATH, SETTINGS, vectors_of(emb))
+    assert one["metrics"]["vendi"] is None and one["metrics"]["cosine_distance"] is None
+
+
+def test_open_ended_metrics_skip_blank_responses_and_need_two_answers() -> None:
+    emb, tagger, scorer = FakeEmbedder(), FakeTagger(), FakeScorer()
+    texts = ["Alpha one", "", "Beta two", "Alpha three"]
+    samples = [Sample(i, t, 5, False) for i, t in enumerate(texts)]
+
+    def partition(ts):
+        return partition_responses(ts, scorer)
+
+    out = prompt_metrics(samples, NOVELTY, SETTINGS, vectors_of(emb), tagger.tags, partition)
+    assert out["n_no_answer"] == 1
+    assert out["labels"]["partition"] == [0, 1, 0]  # aligned with answered_idx [0, 2, 3]
+    assert out["metrics"]["distinct_classes"] == 2
+    assert out["metrics"]["distinct_1"] is not None
+    lone = [Sample(0, "Alpha", 5, False), Sample(1, "", 5, True)]
+    out = prompt_metrics(lone, NOVELTY, SETTINGS, vectors_of(emb), tagger.tags, partition)
+    assert out["metrics"]["distinct_classes"] is None and out["metrics"]["self_bleu"] is None
+    assert out["metrics"]["distinct_1"] is None and out["metrics"]["vendi"] is None
+
+
+def test_the_report_gives_each_cells_share_of_samples_with_no_answer() -> None:
+    a = {**_rec("org/a", "p0", {"vendi": 1.0}), "n_samples": 4, "n_no_answer": 1}
+    b = {**_rec("org/a", "p1", {"vendi": 2.0}), "n_samples": 4, "n_no_answer": 0}
+    report = metrics_report([a, b], SETTINGS, ["vendi"])
+    assert report["no_answer_share"].tolist() == [0.125]
