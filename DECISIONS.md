@@ -2223,6 +2223,10 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   | Olmo 3.1 RL-Zero Code, D-064 | 45.8 [40.0, 51.6] | 78.3 [72.0, 84.5] | 12/491 (2.4%) | 54.3 [50.4, 58.1] | 80.7 [76.7, 84.5] | 183/2,391 (7.7%) |
   | Olmo 3.1 RL-Zero Code, (b) | 45.1 [39.3, 50.9] | 77.6 [71.4, 83.9] | 0/491 (0.0%) | 53.3 [49.3, 57.2] | 80.7 [76.7, 84.8] | 145/2,391 (6.1%) |
 
+- **Update 2026-12-23 (D-078)**: the pass@k values in this table count code found in reasoning
+  that was cut off. Under D-078 the primary values for Olmo 3 RL-Zero Code are 29.7 and 35.6
+  (pass@1) and 80.1 and 76.2 (pass@16). These values are now D-078's lenient sensitivity, and
+  the decision below is unchanged.
 - **The author's decision rule**:
   - The rule was: adopt (b) if D-064's extraction failures are high and its pass@1 is far below
     Ai2's numbers; keep D-064 if the two agree within about 2 points.
@@ -2262,6 +2266,99 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - Glued fences under D-041: 0.5-1.0% of Olmo 3.1 RL-Zero Code samples, 5 of 6,000 Tulu SFT
     MBPP+ native samples, and none in the other local code cells. The Olmo Instruct chain is not
     generated yet. D-041 is unchanged, so no existing grading moves.
+
+### D-078 A truncated sample cut off inside its reasoning fails; the lenient grade is the appendix sensitivity. ADOPTED (the author's Q-015 decision, 2026-12-23)
+- **The rule**, for every format with a reasoning section (raw_chat and reasoning_chat, i.e.
+  Think-SFT, the Think chain and the RL-Zero models; the chat and base formats have none):
+  - A truncated sample whose reasoning had not ended never reached its answer, so it fails as
+    `truncated_no_answer`. This holds even if a complete code block, function or `\boxed{}`
+    appears earlier in the reasoning. It is consistent with Q-001 (D-045) and with Think-SFT's
+    after-`</think>` rule (D-070).
+  - A truncated sample whose reasoning ended is graded on its final-answer part only, by the
+    model's own rule (D-077 for Olmo 3 RL-Zero Code; D-041 and D-042 otherwise), under D-045.
+  - Finished samples are unchanged.
+- **Where the reasoning ends**:
+  - At the last `</think>`, if the text has one.
+  - Without one, a block its input opened (Think-SFT and the Think chain, `reasoning_open`)
+    has not ended.
+  - Otherwise the reasoning is undelimited: the RL-Zero output format, including Olmo 3
+    RL-Zero Code, whose template opens a block it was not trained on (D-077).
+    - **Code**: it ends where the first fenced Python block opens (fences glued to a line
+      count). These models draft in prose and write the answer in a fence: 95.5% (HumanEval+)
+      and 97.3% (MBPP+) of Olmo 3 RL-Zero Code's finished samples have exactly one fenced
+      block, and 98.8% and 99.0% of Olmo 3.1's.
+    - **Math**: the trained format puts the answer on the response's last line (Olmo 3 report,
+      Figure 37: "The last line of your response should be the answer").
+      - In finished samples, a median of 3 characters follows the last answer.
+      - In truncated ones, a median of 916 (Olmo 3) and 953 (3.1) characters follows it: the
+        model resumes ("Wait, let me double-check") or starts the solution again.
+      - So the reasoning ends only with the response, and a truncated sample has not reached its
+        answer.
+- **The sensitivity** (the author's): each verdict of a sample cut off inside its reasoning also
+  stores `lenient_status` and `lenient_outcome`. They grade the whole cut-off text by its last
+  complete answer: for code D-077's `extract_last_complete` (the last closed, parseable block,
+  else the last complete function; never an unclosed draft), for math D-042.
+  - `scripts/summarize_verdicts.py --reasoning-cutoff` prints the affected samples per cell and
+    pass@k both ways, with a paired bootstrap CI of the difference (lenient minus D-078), for
+    the appendix.
+- **Wiring**:
+  - `homog.verify.truncation.reasoning_end`, and the verdict fields `cut_in_reasoning`,
+    `lenient_status` and `lenient_outcome`.
+  - Reasoning-format units add `reasoning_cutoff: reasoning-cutoff-1` to their verify
+    fingerprint; chat and base units keep theirs.
+  - The checks (D-066) count a cut sample as `in reasoning`, as before for Think-SFT. They
+    now also grade with the model's D-077 rule (`homog.checks.cli.native_rule`); without it
+    they read Olmo 3 RL-Zero Code's finished answers as empty.
+  - Answer-level metrics read its text as empty, as already for Think-SFT (Q-016).
+- **How many samples it affects** (real verdicts, 2026-12-23: the laptop copy of `core` and
+  `rl_trajectory`, all prompts):
+  - In the reasoning cells it changes the grade of 14.8-33.7% of samples, far above the 1%
+    footnote threshold. So it goes in the main text, with the lenient table in the appendix.
+  - "With an answer there" means the cut-off reasoning held a complete answer, which D-078
+    now ignores.
+
+  | Checkpoint | Task | Samples | Truncated | Cut in reasoning | With an answer there | Of those, pass | Share changed |
+  |---|---|---|---|---|---|---|---|
+  | Olmo-3-7B-RL-Zero-Code | HumanEval+ | 2,576 | 1,772 | 1,464 | 869 | 565 | 33.7% |
+  | Olmo-3-7B-RL-Zero-Code | MBPP+ | 6,000 | 3,570 | 2,882 | 1,965 | 1,160 | 32.8% |
+  | Olmo-3-7B-RL-Zero-Math | MATH-500 | 7,952 | 3,175 | 3,175 | 1,173 | 782 | 14.8% |
+  | Olmo-3.1-7B-RL-Zero-Code | HumanEval+ | 2,576 | 2,085 | 1,960 | 823 | 608 | 31.9% |
+  | Olmo-3.1-7B-RL-Zero-Code | MBPP+ | 6,000 | 3,609 | 3,266 | 1,606 | 945 | 26.8% |
+  | Olmo-3.1-7B-RL-Zero-Math | MATH-500 | 7,952 | 3,230 | 3,230 | 1,264 | 941 | 15.9% |
+
+  - **No reasoning section, so 0 affected**: Tulu SFT, DPO and final, and Llama 3.1 8B base,
+    both decoders; and the Olmo 3 Instruct RL steps 050-400.
+  - **Not in the laptop copy yet**: Think-SFT and the Think chain (Colab). Their after-`</think>`
+    rule already fails these samples, so only their lenient grade is new.
+- **The appendix table** (pass@k in %; paired bootstrap 95% CI of lenient minus D-078):
+
+  | Checkpoint | Task | pass@1 D-078 | pass@1 lenient | Difference | pass@16 D-078 | pass@16 lenient | Difference |
+  |---|---|---|---|---|---|---|---|
+  | Olmo-3-7B-RL-Zero-Code | HumanEval+ | 29.7 | 51.6 | +21.9 [+19.1, +24.7] | 80.1 | 86.3 | +6.2 [+2.5, +9.9] |
+  | Olmo-3-7B-RL-Zero-Code | MBPP+ | 35.6 | 55.0 | +19.4 [+17.4, +21.4] | 76.2 | 81.6 | +5.3 [+3.2, +7.8] |
+  | Olmo-3-7B-RL-Zero-Math | MATH-500 | 59.5 | 69.3 | +9.8 [+8.6, +11.1] | 78.3 | 87.9 | +9.7 [+7.2, +12.3] |
+  | Olmo-3.1-7B-RL-Zero-Code | HumanEval+ | 21.5 | 45.1 | +23.6 [+20.0, +27.3] | 46.0 | 77.6 | +31.7 [+24.8, +39.1] |
+  | Olmo-3.1-7B-RL-Zero-Code | MBPP+ | 37.6 | 53.4 | +15.8 [+13.8, +17.8] | 65.5 | 80.7 | +15.2 [+11.8, +19.0] |
+  | Olmo-3.1-7B-RL-Zero-Math | MATH-500 | 58.9 | 70.7 | +11.8 [+10.2, +13.5] | 75.3 | 87.1 | +11.9 [+9.1, +14.7] |
+
+  - At 2048 code tokens and 4096 math tokens, the RL-Zero cells' pass@k is mostly a budget
+    measurement (60-81% of code samples are truncated). RL-Zero trained with 16,384-token
+    responses (Olmo 3 report, Table 49).
+  - The D-045 reruns at 4096 tokens are the next step for these cells.
+- **A known limit**: a fenced draft in the reasoning counts as the start of the answer.
+  - Among truncated RL-Zero Code samples that reached a fence, those whose last block is followed
+    by resumed-reasoning cues ("Wait", "let me check") are at most 0.9% of a cell's samples
+    (regex estimate: 22 of 2,576 and 43 of 6,000 for Olmo 3; 4 and 4 for 3.1).
+  - Under the 1% threshold: a footnote.
+- **Rejected**:
+  - **Keep D-045 as graded** (Q-015's option a): it credits answers the model had not committed
+    to, and is inconsistent with Think-SFT's rule.
+  - **Count only fenced code in truncated samples** (option b): a fenced block is not always the
+    final answer for the delimited formats, and it does not cover math.
+  - **Every truncated sample fails**: it would fail RL-Zero Code samples cut off while
+    explaining a finished fenced answer.
+  - **Detecting resumed reasoning with a phrase list**: fragile. It is used only for the
+    estimate above.
 
 ## C. Open questions that need the author (2026-11-28)
 
@@ -2492,6 +2589,31 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
     - (c) Keep (a) for the main numbers and report "truncated always fails" as a sensitivity.
   - **Proposal**: (c). The D-045 reruns at 4096 tokens will also shrink the effect. Needs the
     author.
+  - **RESOLVED 2026-12-23 by the author: neither option; D-078.** A truncated sample cut off
+    inside its reasoning fails, and code counts only in the final-answer part. The lenient
+    version (the last complete code block in the cut-off reasoning) is the appendix
+    sensitivity. The rule applies to every model with a reasoning section.
+- **Q-016 Answer-level metrics for samples with no answer (added 2026-12-23, D-070, D-078).**
+  - Answer-level metrics read a cut-off reasoning sample's text as empty. For code this changes
+    nothing, since the semantic view uses programs and skips samples without one.
+  - For math (and Think-SFT's NoveltyBench), empty strings enter the semantic and lexical views,
+    and identical empty texts look homogeneous. Under D-078 this covers the truncated share of
+    the RL-Zero Math cells (40-41%). Before D-078 it covered Think-SFT's truncated samples only.
+  - **Proposal**: leave samples with no answer out of the answer-level views, as code does, and
+    report their share next to each metric. Needs the author; nothing computes metrics yet.
+- **Q-017 Tulu renames MBPP+ functions to snake_case (added 2026-12-23, D-041).**
+  - In the first real verdicts, `missing_entry_point` is 14% (SFT), 24% (DPO) and 24% (final)
+    of Tulu's native MBPP+ samples. The model writes `differ_at_one_bit_pos` where the task's
+    assert says `differ_At_One_Bit_Pos`.
+  - EvalPlus calls the exact name, so these fail, and D-041 follows it. Olmo 3 RL-Zero Code does
+    the same in 60 samples (D-077).
+  - **Options**:
+    - (a) Keep exact names (EvalPlus' convention; comparable to published MBPP+ numbers).
+    - (b) Also accept a function whose name matches up to case and underscores, as a
+      sensitivity.
+  - **Proposal**: (a) for the main numbers, with (b) reported once, because the DPO step looks
+    like it raises the renaming rate (SFT 847 against DPO 1,446 of 6,000), which RQ1 would
+    otherwise read as a quality loss. Needs the author.
 
 ---
 

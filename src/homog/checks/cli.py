@@ -27,9 +27,10 @@ from homog.generate.config import (
     load_experiment,
     resolve_output_root,
 )
-from homog.generate.plan import resolve_model
+from homog.generate.plan import ModelSpec, resolve_model
 from homog.generate.runner import Registries, load_registries
 from homog.generate.shards import completed_shard_files, read_jsonl, write_json_atomic
+from homog.models.registry import AnswerRule
 from homog.verify.config import load_verify_settings
 from homog.verify.stage import VERDICTS_DIR
 from homog.verify.truncation import graded_record
@@ -74,6 +75,12 @@ def unit_rels(
     return rels
 
 
+def native_rule(spec: ModelSpec, model_dir: str) -> AnswerRule | None:
+    """The model's grading rule (D-077) for a unit's model directory: its native format only,
+    as in verification."""
+    return spec.answer_rule if model_dir == spec.slug else None
+
+
 def _records(unit_dir: Path) -> list[dict]:
     return [r for f in completed_shard_files(unit_dir) for r in read_jsonl(f)]
 
@@ -87,10 +94,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     grading = load_verify_settings(config_dir / "verify.yaml").grading
     root = resolve_output_root(args.output_root, config)
     ref = find_model(config, args.model)
+    spec = resolve_model(ref, regs.models)
     graded, verdicts = [], []
     for rel in unit_rels(config, ref, regs, args.decoding):
+        rule = native_rule(spec, rel.parts[0])
         for r in _records(root / config.name / rel):
-            graded.append(graded_record(r, grading.extra_stops(r["task"])))
+            graded.append(graded_record(r, grading.extra_stops(r["task"]), rule))
         verdicts += _records(root / VERDICTS_DIR / config.name / rel)
     if not graded:
         raise SystemExit(f"{args.model}: no complete generation shards in {root / config.name}")

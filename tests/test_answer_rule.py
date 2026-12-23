@@ -134,3 +134,14 @@ def test_a_fence_glued_to_the_end_of_a_line_still_opens_and_closes_a_block() -> 
     glued_close = "Answer:\n```python\n" + FINAL.rstrip("\n") + "```\nDone."
     assert extract_last_complete(glued_close, EP).program == FINAL
     assert unglue_fences("use ``` inline ``` here") == "use ``` inline ``` here"
+
+
+def test_the_checks_grade_a_model_by_its_rule_in_its_native_format_only() -> None:
+    from homog.checks.cli import native_rule
+
+    models = load_model_registry(REPO / "configs" / "models.yaml")
+    spec = resolve_model(ModelRef(lineage="olmo3_7b_rlzero", stage="rlzero_code"), models)
+    assert native_rule(spec, spec.slug) == "whole_text_last_answer"
+    assert native_rule(spec, spec.slug + "~base_fewshot") is None
+    sibling = resolve_model(ModelRef(lineage="olmo31_7b_rlzero", stage="rlzero_code"), models)
+    assert native_rule(sibling, sibling.slug) is None

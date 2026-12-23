@@ -44,17 +44,21 @@ from homog.generate.shards import (
     shard_paths,
     write_shard,
 )
-from homog.models.registry import AnswerRule, DatasetEntry, DatasetRegistry
+from homog.models.registry import REASONING_FORMATS, AnswerRule, DatasetEntry, DatasetRegistry
 from homog.tasks.prompts import Prompt
 from homog.verify.code_extract import LAST_COMPLETE_VERSION
 from homog.verify.config import GradingSettings
-from homog.verify.records import Judgement, VerdictRecord, status_of
-from homog.verify.truncation import GRADING_POLICY, apply_policy, graded_record
+from homog.verify.records import VERIFIER_OF_TASK, Judgement, VerdictRecord, status_of
+from homog.verify.truncation import (
+    GRADING_POLICY,
+    REASONING_CUTOFF,
+    apply_policy,
+    graded_record,
+)
 
 log = logging.getLogger("homog.verify")
 
 VERDICTS_DIR = RESERVED_RUN_NAME
-VERIFIER_OF_TASK = {"humanevalplus": "code", "mbppplus": "code", "math500": "math"}
 NO_EXTRA_STOPS = GradingSettings()
 
 
@@ -148,6 +152,8 @@ def unit_fingerprint(
     if answer_rule is not None:  # only when set, so units graded by the format's rule keep theirs
         grading["answer_rule"] = answer_rule
         grading["answer_rule_version"] = LAST_COMPLETE_VERSION
+    if gen_manifest["fingerprint"].get("prompt_format") in REASONING_FORMATS:  # D-078
+        grading["reasoning_cutoff"] = REASONING_CUTOFF
     return {
         "verifier": verifier.fingerprint(),
         "grading": grading,
@@ -157,9 +163,15 @@ def unit_fingerprint(
 
 
 def verdict_row(
-    record: Mapping[str, Any], row: int, shard: int, judgement: Judgement, verifier: Verifier
+    record: Mapping[str, Any],
+    row: int,
+    shard: int,
+    judgement: Judgement,
+    verifier: Verifier,
+    lenient: Judgement | None = None,
 ) -> dict[str, Any]:
-    """`record` as graded (homog.verify.truncation.graded_record)."""
+    """`record` as graded (homog.verify.truncation.graded_record); `lenient`, for a sample cut
+    off inside its reasoning, its grade on the last complete answer in the cut-off text."""
     j = judgement
     v = VerdictRecord(
         verifier=verifier.name,
@@ -190,6 +202,9 @@ def verdict_row(
         outcome=j.outcome,
         extraction_method=j.extraction_method,
         answer_rule=record.get("answer_rule"),
+        cut_in_reasoning=bool(record.get("cut_in_reasoning")),
+        lenient_status=None if lenient is None else status_of(lenient.outcome),
+        lenient_outcome=None if lenient is None else lenient.outcome,
         n_code_blocks=j.n_code_blocks,
         extracted=j.extracted,
         expected=j.expected,
@@ -260,15 +275,29 @@ def verify_unit(
         if opts.dry_run:
             continue
         keep = set(ids)
-        rows = [
-            (row, graded_record(r, extra_stops, answer_rule))
+        raw = [
+            (row, r)
             for row, r in enumerate(read_jsonl(shard_paths(unit.path, index)[0]))
             if r["prompt_id"] in keep
         ]
+        rows = [(row, graded_record(r, extra_stops, answer_rule)) for row, r in raw]
         judgements = verifier.verify([r for _, r in rows], prompts)
+        # D-078's sensitivity: the samples cut off inside their reasoning, graded leniently
+        cut = [i for i, (_, g) in enumerate(rows) if g["cut_in_reasoning"]]
+        lenient_rows = [
+            graded_record(raw[i][1], extra_stops, answer_rule, lenient=True) for i in cut
+        ]
+        lenient_of = dict(zip(cut, verifier.verify(lenient_rows, prompts), strict=True))
         verdicts = [
-            verdict_row(r, row, index, apply_policy(j, r["truncated"]), verifier)
-            for (row, r), j in zip(rows, judgements, strict=True)
+            verdict_row(
+                r,
+                row,
+                index,
+                apply_policy(j, r["truncated"]),
+                verifier,
+                None if i not in lenient_of else apply_policy(lenient_of[i], True),
+            )
+            for i, ((row, r), j) in enumerate(zip(rows, judgements, strict=True))
         ]
         write_shard(out, manifest, index, ids, verdicts, None, _now(), extra={"source": source})
         result.n_verdicts += len(verdicts)

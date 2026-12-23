@@ -84,6 +84,14 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
   reruns of only the truncated prompts at 4096 new tokens to `<output_root>/reruns/<run>/`;
   `summarize_verdicts.py --rerun-dir` reports pass@k both ways. Every stage runs at
   `max_model_len` 6144, which fits such a rerun (D-072).
+- Reasoning cutoff (D-078, the author's Q-015 decision): in the reasoning formats (raw_chat,
+  reasoning_chat), a truncated sample cut off before its reasoning ended fails, even with a
+  complete answer earlier in the reasoning. The reasoning ends at `</think>`. Without one, an
+  input-opened block has not ended, undelimited RL-Zero code ends at its first fenced block,
+  and undelimited math only with the response. Verdicts carry `cut_in_reasoning` and the
+  lenient grade (`lenient_status`, last complete answer in the cut-off text).
+  `summarize_verdicts.py --reasoning-cutoff` prints the counts and the paired lenient pass@k
+  difference (appendix).
 - Diversity metrics (D-046 to D-053): `python -m homog.metrics --config X.yaml [--model]
   [--task] [--decoding] [--limit N] [--device auto] [--recompute] [--dry-run]`. It reads
   generations and verdicts (verify first) and writes one record per prompt to

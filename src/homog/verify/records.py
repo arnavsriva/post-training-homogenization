@@ -28,6 +28,8 @@ Outcome = Literal[
     "no_answer",
 ]
 EXTRACTION_FAILURES = frozenset({"no_code", "syntax_error", "missing_entry_point", "no_answer"})
+# The tasks homog.verify grades, by verifier (NoveltyBench is scored by metrics only).
+VERIFIER_OF_TASK = {"humanevalplus": "code", "mbppplus": "code", "math500": "math"}
 
 # Fields that legitimately differ between two verifications of the same samples.
 VOLATILE_VERDICT_FIELDS = frozenset({"exec_wall_s", "cache_hit", "timeout_s", "created_at"})
@@ -95,6 +97,12 @@ class VerdictRecord(_Strict):
     outcome: Outcome
     extraction_method: str | None
     answer_rule: str | None = None  # D-077; None: the prompt format's rule
+    # D-078: a truncated sample of a reasoning format cut off before its reasoning ended. It
+    # fails (truncated_no_answer); `lenient_*` grade it instead on the last complete answer in
+    # the cut-off text (the appendix sensitivity). None for every other sample: as graded.
+    cut_in_reasoning: bool = False
+    lenient_status: Status | None = None
+    lenient_outcome: Outcome | None = None
     n_code_blocks: int | None
     extracted: str | None
     expected: str | None

@@ -4,6 +4,52 @@ Results and surprises, dated. The first study results are the pilot's (2026-12-2
 entries are from Hub metadata, the literature check and pipeline smoke runs. Anything not
 checked first-hand is marked UNVERIFIED.
 
+## 2026-12-23: The first real verdicts (core and rl_trajectory); D-078's reasoning cutoff
+
+- **Built** on the laptop (CPU, macOS arm64, 8 workers) from the laptop copy:
+  - 30 verdict units for `core` and 18 for `rl_trajectory`, under D-077 and D-078.
+  - Pushed to the Modal Volume with `sync_results.py --drive-to-modal --drive-root
+    results/<run> --only verdicts/<run>` (adds only, never overwrites).
+  - `check_copies.py --modal`: all copies match (core 68 units, rl_trajectory 42).
+  - Drive does not have them yet: the laptop has no Drive mirror, so `--modal-to-drive` on
+    Colab brings them down.
+- **Where the reasoning ends** (the evidence for D-078's undelimited rule):
+  - **Code**: in finished RL-Zero Code samples, exactly one fenced block appears in 95.5% /
+    97.3% (Olmo 3, HumanEval+ / MBPP+) and 98.8% / 99.0% (3.1). Drafts are in prose.
+  - **Math**: in finished RL-Zero Math samples, the last answer is followed by a median of 3
+    characters. In truncated ones it is followed by a median of 916 (Olmo 3) and 953 (3.1)
+    characters: "Wait, let me double-check", or a fresh "clean" solution.
+  - The report's math prompt asks for the answer on the last line (Figure 37). It also says
+    RL-Zero 3.1 trained at 16K completion length instead of 12K, without masking truncated
+    sequences (Appendix A.6.4). That fits Olmo 3 RL-Zero being the longer-winded of the two.
+- **Affected samples**:
+  - The grade changes for 33.7% / 32.8% (Olmo 3 RL-Zero Code), 31.9% / 26.8% (3.1), and 14.8%
+    / 15.9% (RL-Zero Math) of samples.
+  - It changes for none in the chat and base cells (Tulu, Llama base, Olmo Instruct steps).
+  - Tables in D-078.
+- **pass@1 under D-078** (lenient in brackets):
+  - Olmo 3 RL-Zero Code: 29.7 (51.6) on HumanEval+ and 35.6 (55.0) on MBPP+.
+  - Olmo 3.1 RL-Zero Code: 21.5 (45.1) and 37.6 (53.4).
+  - RL-Zero Math: 59.5 (69.3) and 58.9 (70.7).
+  - Olmo 3.1 RL-Zero Code's pass@16 on HumanEval+ falls from 77.6 to 46.0: 81% of its samples
+    hit the 2048-token cap.
+- **Sanity checks (D-066)**: all eight models end at `warn`, and no lineage stops.
+  - Truncation warnings: every RL-Zero cell (40-81%), and Tulu base math deployed (7%).
+  - Extraction warnings: Llama base math (23% / 28%), Tulu base MBPP+ native (7%), and Tulu SFT,
+    DPO and final MBPP+ (9-25%).
+  - The checks now grade with the model's D-077 rule. Before, they would have read Olmo 3
+    RL-Zero Code's finished answers as empty.
+  - Tulu's MATH-500 pass@1 matches the card within the loose bound (DPO 0.437-0.442 against
+    0.420; final 0.458-0.464 against 0.437).
+- **Tulu renames MBPP+ functions** (Q-017):
+  - Of Tulu's MBPP+ extraction failures, 847 (SFT), 1,446 (DPO) and 1,420 (final) of 6,000
+    native samples are `missing_entry_point`.
+  - The model writes the function in snake_case (`differ_at_one_bit_pos` for
+    `differ_At_One_Bit_Pos`, `square_sum` for `square_Sum`). EvalPlus' tests call the exact
+    name, so these fail.
+- **One MBPP+ prompt is dropped**: its reference solution fails on this machine, so pass@k uses
+  374 of 375 prompts. Prompts with a failing reference are left out of pass@k (D-044).
+
 ## 2026-12-23: Q-014 regrade of the RL-Zero cells on CPU (D-077, Q-015)
 
 - **Setup**:
