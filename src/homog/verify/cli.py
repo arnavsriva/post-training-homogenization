@@ -7,6 +7,10 @@
 Reads `<output_root>/<run>/`, writes `<output_root>/verdicts/<run>/` (same unit paths), then
 prints verdict counts for the whole run. --model takes a model directory as written by the
 generation engine (`<repo>@<rev>`, optionally with `~base_fewshot`) or `lineage/stage`.
+A checkpoint whose models.yaml entry sets `answer_rule` (D-077) is graded by it in its native
+format; --answer-rule overrides that for every selected unit (`format`: the prompt format's
+own rule; a rule name: that rule). The rule is part of a verdict unit's fingerprint, so an
+override needs its own --output-root or --recompute.
 Resumable and idempotent, like generation. Needs no GPU, torch or vLLM, so it runs on a Colab
 CPU runtime as well as locally; it can run while generation is still writing (only complete
 shards are read).
@@ -31,6 +35,8 @@ from homog.generate.plan import resolve_model
 from homog.generate.prompting import query_text
 from homog.generate.usage import UsageLog, detect_device, usage_path
 from homog.models.registry import (
+    ANSWER_RULES,
+    AnswerRule,
     DatasetEntry,
     load_dataset_registry,
     load_model_registry,
@@ -69,7 +75,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--output-root", default=None)
     p.add_argument("--config-dir", type=Path, default=None, help="default: the YAML's ../..")
     p.add_argument("--settings", type=Path, default=None, help="default: <config-dir>/verify.yaml")
+    p.add_argument("--answer-rule", choices=("model", "format", *ANSWER_RULES), default="model",
+                   help="grading rule: the model's (models.yaml; default), the prompt format's, "
+                   "or this one for every selected unit (D-077)")  # fmt: skip
     return p
+
+
+def answer_rules(config_path: Path, config_dir: Path) -> dict[str, AnswerRule]:
+    """Model directory -> its models.yaml grading rule, native format only (D-077)."""
+    config = load_experiment(config_path)
+    models = load_model_registry(config_dir / "models.yaml")
+    out: dict[str, AnswerRule] = {}
+    for ref in config.models:
+        spec = resolve_model(ref, models)
+        if spec.answer_rule is not None:
+            out[spec.slug] = spec.answer_rule
+    return out
 
 
 def _default_config_dir(config_path: Path) -> Path:
@@ -158,9 +179,19 @@ def main(argv: Sequence[str] | None = None, load_prompts: PromptLoader | None = 
         return MathVerifier(settings.math, args.workers if args.workers > 1 else 0)
 
     start = time.monotonic()
+    rules = answer_rules(args.config, config_dir)
+
+    def rule_of(unit: GenUnit) -> AnswerRule | None:
+        if args.answer_rule == "format":
+            return None
+        if args.answer_rule != "model":
+            return args.answer_rule  # type: ignore[return-value]
+        return rules.get(unit.model_dir)
+
     results = verify_run(
-        root, config.name, datasets, load_prompts, make_verifier, opts, select, settings.grading
-    )
+        root, config.name, datasets, load_prompts, make_verifier, opts, select, settings.grading,
+        rule_of,
+    )  # fmt: skip
     wall = time.monotonic() - start
     for r in results:
         verb = "pending" if args.dry_run else "new"

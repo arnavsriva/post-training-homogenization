@@ -44,8 +44,9 @@ from homog.generate.shards import (
     shard_paths,
     write_shard,
 )
-from homog.models.registry import DatasetEntry, DatasetRegistry
+from homog.models.registry import AnswerRule, DatasetEntry, DatasetRegistry
 from homog.tasks.prompts import Prompt
+from homog.verify.code_extract import LAST_COMPLETE_VERSION
 from homog.verify.config import GradingSettings
 from homog.verify.records import Judgement, VerdictRecord, status_of
 from homog.verify.truncation import GRADING_POLICY, apply_policy, graded_record
@@ -138,10 +139,18 @@ def unit_fingerprint(
     split: str,
     gen_manifest: Mapping[str, Any],
     extra_stops: Sequence[str] = (),
+    answer_rule: AnswerRule | None = None,
 ) -> dict[str, Any]:
+    grading: dict[str, Any] = {
+        "policy": GRADING_POLICY,
+        "base_fewshot_extra_stops": list(extra_stops),
+    }
+    if answer_rule is not None:  # only when set, so units graded by the format's rule keep theirs
+        grading["answer_rule"] = answer_rule
+        grading["answer_rule_version"] = LAST_COMPLETE_VERSION
     return {
         "verifier": verifier.fingerprint(),
-        "grading": {"policy": GRADING_POLICY, "base_fewshot_extra_stops": list(extra_stops)},
+        "grading": grading,
         "dataset": {"repo_id": entry.repo_id, "revision": entry.revision, "split": split},
         "generation_fingerprint_hash": gen_manifest["fingerprint_hash"],
     }
@@ -180,6 +189,7 @@ def verdict_row(
         status=status_of(j.outcome),
         outcome=j.outcome,
         extraction_method=j.extraction_method,
+        answer_rule=record.get("answer_rule"),
         n_code_blocks=j.n_code_blocks,
         extracted=j.extracted,
         expected=j.expected,
@@ -215,6 +225,7 @@ def verify_unit(
     prompts: Mapping[str, Prompt],
     opts: VerifyOptions,
     grading: GradingSettings = NO_EXTRA_STOPS,
+    answer_rule: AnswerRule | None = None,
 ) -> UnitResult:
     start = time.monotonic()
     gen_manifest = json.loads((unit.path / MANIFEST).read_text(encoding="utf-8"))
@@ -223,7 +234,7 @@ def verify_unit(
         log.info("%s: --recompute deletes %s", unit.label, out)
         shutil.rmtree(out)
     extra_stops = grading.extra_stops(entry.task)
-    fp = unit_fingerprint(verifier, entry, split, gen_manifest, extra_stops)
+    fp = unit_fingerprint(verifier, entry, split, gen_manifest, extra_stops, answer_rule)
     manifest = open_unit(out, fp, create=not opts.dry_run)
     if not opts.dry_run:
         remove_stale_tmp(out)
@@ -250,7 +261,7 @@ def verify_unit(
             continue
         keep = set(ids)
         rows = [
-            (row, graded_record(r, extra_stops))
+            (row, graded_record(r, extra_stops, answer_rule))
             for row, r in enumerate(read_jsonl(shard_paths(unit.path, index)[0]))
             if r["prompt_id"] in keep
         ]
@@ -278,8 +289,10 @@ def verify_run(
     opts: VerifyOptions,
     select: Callable[[GenUnit, str], bool] = lambda unit, task: True,
     grading: GradingSettings = NO_EXTRA_STOPS,
+    rule_of: Callable[[GenUnit], AnswerRule | None] = lambda unit: None,
 ) -> list[UnitResult]:
-    """Verify every selected unit of a run that has a verifier (NoveltyBench has none)."""
+    """Verify every selected unit of a run that has a verifier (NoveltyBench has none).
+    `rule_of` gives a unit's grading rule (D-077; None: its prompt format's)."""
     prompt_cache: dict[tuple[str, str], dict[str, Prompt]] = {}
     verifiers: dict[str, Verifier] = {}
     results = []
@@ -298,7 +311,8 @@ def verify_run(
             if kind not in verifiers:
                 verifiers[kind] = make_verifier(kind)
             prompts = prompt_cache[(task, split)]
-            r = verify_unit(unit, root, verifiers[kind], entry, split, prompts, opts, grading)
+            r = verify_unit(unit, root, verifiers[kind], entry, split, prompts, opts, grading,
+                            rule_of(unit))  # fmt: skip
             log.info(
                 "%s: %d new of %d shards, %d verdicts %s (%.1fs)",
                 unit.label, r.n_new, r.n_shards, r.n_verdicts, dict(r.outcomes), r.wall_s,

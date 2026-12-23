@@ -151,7 +151,9 @@ Karouzos, Tan & Aletras (2026, arXiv 2604.16027) already did stage-wise attribut
 - Model entries can restrict decoders (`decoders:`, D-060) and tasks (`tasks:`, D-064).
 - Samples already drawn by another run are copied by a CPU job (`reuse:`, D-063).
 - RL-Zero uses `raw_chat`: the raw task text in its own template, graded after the last
-  `</think>` (D-064). Think-SFT and the Think chain use `reasoning_chat`: the chat
+  `</think>` (D-064). Olmo 3 RL-Zero Code instead sets `answer_rule: whole_text_last_answer`
+  (D-077): its template opens a `<think>` it was not trained on, so it is graded on the whole
+  text by its last complete code block (`verify --answer-rule` regrades either way). Think-SFT and the Think chain use `reasoning_chat`: the chat
   instruction with no assistant prefix or stops, graded after `</think>` (D-070). A model
   entry can set its own `max_new_tokens` per task, `max_model_len` and `min_gpu_memory_gb`;
   since D-072 only `min_gpu_memory_gb` is used (budgets are equal across stages).

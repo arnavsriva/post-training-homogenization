@@ -20,6 +20,15 @@ PromptFormat = Literal["chat", "base_fewshot", "raw_chat", "reasoning_chat"]
 CHAT_TEMPLATE_FORMATS: tuple[str, ...] = ("chat", "raw_chat", "reasoning_chat")
 # Formats whose answer is the text after the last reasoning close tag (D-064, D-070).
 REASONING_FORMATS: tuple[str, ...] = ("raw_chat", "reasoning_chat")
+# How a checkpoint's answer is read for grading and answer-level metrics, when its trained output
+# format differs from what its prompt format's rule assumes (D-077). Unset: the format's rule
+# (D-041/D-042, after the last reasoning close tag for D-064/D-070).
+# whole_text_last_answer: the whole generated text, even if the template opened a reasoning
+# block that was never closed; code is the last complete, syntactically valid fenced block (or,
+# with no fences, the last complete function defining the entry point), never a draft cut off by
+# the budget; math is the last complete answer (D-042's order).
+AnswerRule = Literal["whole_text_last_answer"]
+ANSWER_RULES: tuple[str, ...] = ("whole_text_last_answer",)
 # What kind of post-training produced a checkpoint. "test" is the CPU test model only.
 StageKind = Literal["base", "sft", "dpo", "rlvr", "rlzero", "test"]
 
@@ -57,6 +66,8 @@ class StageEntry(_Strict):
     label: str | None = None
     # Name in tables and figures (the RQ1 analysis, D-071); default: the stage label.
     display_name: str | None = None
+    # Grading rule tied to the checkpoint's trained output format (D-077); native format only.
+    answer_rule: AnswerRule | None = None
 
 
 class CheckpointSeriesEntry(_Strict):
@@ -68,6 +79,7 @@ class CheckpointSeriesEntry(_Strict):
     prompt_format: PromptFormat = "chat"
     assistant_prefill: str = ""
     recommended_decoding: RecommendedDecoding | None = None
+    answer_rule: AnswerRule | None = None
 
 
 class LineageEntry(_Strict):

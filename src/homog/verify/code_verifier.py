@@ -21,7 +21,12 @@ from typing import Any
 
 from homog.models.registry import CHAT_TEMPLATE_FORMATS
 from homog.tasks.prompts import Prompt
-from homog.verify.code_extract import CodeExtraction, extract_chat, extract_completion
+from homog.verify.code_extract import (
+    CodeExtraction,
+    extract_chat,
+    extract_completion,
+    extract_last_complete,
+)
 from homog.verify.config import CodeSettings
 from homog.verify.records import Judgement
 from homog.verify.sandbox import ExecResult, SandboxLimits, memory_limit_enforced, run_program
@@ -67,6 +72,10 @@ def extract_program(prompt: Prompt, record: Mapping[str, Any], query: QueryText)
     entry = prompt.metadata["entry_point"]
     if record["prompt_format"] in CHAT_TEMPLATE_FORMATS:  # reasoning formats: answer region
         response = record["assistant_text"] + record["text"]
+        if record.get("answer_rule") == "whole_text_last_answer":  # D-077
+            return extract_last_complete(
+                response, entry, prompt_code(prompt), bool(record.get("truncated"))
+            )
         return extract_chat(response, entry, prompt_code(prompt))
     return extract_completion(query(prompt), record["text"], entry, prompt_code(prompt))
 

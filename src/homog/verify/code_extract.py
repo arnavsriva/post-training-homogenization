@@ -23,6 +23,15 @@ Failures, kept apart from test failures (the paper needs the distinction):
     function).
 A function cut off by truncation where the cut still parses (a docstring-only body, a
 dangling `x = s.split`) is run like any other program; its verdict carries `truncated`.
+
+`extract_last_complete` is the `whole_text_last_answer` rule (D-077), for a checkpoint whose
+trained output is reasoning followed by a final answer, with code drafts on the way. Only the
+last complete, syntactically valid fenced Python block counts (an unclosed block, a block that
+does not parse, and every earlier draft are ignored); with no fences, the last top-level
+definition of the entry point that parses and ends before the text does. Helpers come from that
+block and the task prompt only. A function still being written at the budget's cutoff is never
+taken. A fence glued to the end of a line ("as expected.```python", "return x```") is read as a
+fence on its own line: Olmo 3 RL-Zero Code opens its final answer that way.
 """
 
 from __future__ import annotations
@@ -278,3 +287,69 @@ def extract_completion(
     return _from_candidates(
         [prompt_text + completion], entry_point, prompt_code, "prompt+completion", 0
     )
+
+
+# The whole_text_last_answer rule's implementation; in its verdict units' fingerprint (D-077).
+LAST_COMPLETE_VERSION = "last-complete-1"
+_GLUED_FENCE = re.compile(r"^(.*\S)[ \t]*(```[A-Za-z0-9_+-]*)[ \t]*$", re.M)
+
+
+def unglue_fences(text: str) -> str:
+    """Put a fence that ends a non-blank line on a line of its own."""
+    return _GLUED_FENCE.sub(lambda m: f"{m.group(1)}\n{m.group(2)}", text)
+
+
+def _entry_def(entry_point: str) -> re.Pattern[str]:
+    return re.compile(rf"^(?:async\s+)?def\s+{re.escape(entry_point)}\s*\(")
+
+
+def last_complete_function(text: str, entry_point: str, truncated: bool) -> str | None:
+    """The last top-level definition of `entry_point` in bare text (decorators included) that
+    parses, and that ends before the text does when the text was cut by the budget."""
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if _entry_def(entry_point).match(line)]
+    for s in reversed(starts):
+        b = s
+        while b > 0 and lines[b - 1].startswith("@"):
+            b -= 1
+        e = s + 1
+        while e < len(lines) and (not lines[e].strip() or lines[e][:1] in " \t"):
+            e += 1
+        if e == len(lines) and truncated:
+            continue  # still being written at the cutoff: a draft
+        code = "\n".join(lines[b:e]).rstrip() + "\n"
+        if _parses(code) is not None:
+            return code
+    return None
+
+
+def extract_last_complete(
+    response: str, entry_point: str, prompt_code: str | None = None, truncated: bool = False
+) -> CodeExtraction:
+    """Program under the whole_text_last_answer rule (D-077; see the module docstring)."""
+    response = unglue_fences(response)
+    blocks = [b for b in fenced_blocks(response) if b.lang in PYTHON_LANGS]
+    if blocks:
+        n = len(blocks)
+        complete = [textwrap.dedent(b.code) for b in blocks if b.closed]
+        valid = [c for c in complete if _has_code(c)]
+        if not valid:
+            if not complete:
+                return _fail("no_code", "fenced", n, "no complete code block")
+            return _fail("syntax_error", "fenced", n, "no complete code block parses")
+        program = assemble([valid[-1]], entry_point, prompt_code)
+        if program is None:
+            return _fail("missing_entry_point", "fenced", n,
+                         f"the last complete block has no `def {entry_point}`")  # fmt: skip
+        return CodeExtraction(program, None, "fenced", n)
+    if not response.strip():
+        return _fail("no_code", "bare", 0, "empty response")
+    fn = last_complete_function(response, entry_point, truncated)
+    program = assemble([fn], entry_point, prompt_code) if fn is not None else None
+    if program is not None:
+        return CodeExtraction(program, None, "bare", 0)
+    if any(_entry_def(entry_point).match(line) for line in response.splitlines()):
+        return _fail("syntax_error", "bare", 0, f"no complete `{entry_point}` parses")
+    if _ANY_DEF.search(response):
+        return _fail("missing_entry_point", "bare", 0, f"no `def {entry_point}`")
+    return _fail("no_code", "bare", 0, "no function definition")

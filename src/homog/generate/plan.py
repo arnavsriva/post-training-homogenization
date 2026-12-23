@@ -11,7 +11,13 @@ from homog.generate.config import DecoderConfig, ExperimentConfig, ModelRef, Tas
 from homog.generate.prompting import Exemplar, fewshot_prefix
 from homog.generate.shards import canonical_json, model_slug
 from homog.models.hub import step_number
-from homog.models.registry import CheckpointSeriesEntry, ModelRegistry, PromptFormat, StageKind
+from homog.models.registry import (
+    AnswerRule,
+    CheckpointSeriesEntry,
+    ModelRegistry,
+    PromptFormat,
+    StageKind,
+)
 from homog.tasks.prompts import Prompt
 
 
@@ -32,6 +38,9 @@ class ModelSpec:
     # The experiment entry's own budgets and context length (D-070); empty / None: none.
     max_new_tokens: tuple[tuple[str, int], ...] = ()
     max_model_len: int | None = None
+    # Grading rule for the native format (D-077); None: the format's rule. Not a generation
+    # setting: it is in no generation fingerprint.
+    answer_rule: AnswerRule | None = None
 
     @property
     def slug(self) -> str:
@@ -95,6 +104,7 @@ def resolve_model(ref: ModelRef, registry: ModelRegistry) -> ModelSpec:
             roles=tuple(registry.roles(st.model_id)),
             label=st.label,
             display_name=st.display_name,
+            answer_rule=st.answer_rule,
             **_overrides(ref),
         )
     assert ref.checkpoint is not None
@@ -113,6 +123,7 @@ def resolve_model(ref: ModelRef, registry: ModelRegistry) -> ModelSpec:
         assistant_prefill=series.assistant_prefill,
         roles=(f"{ref.lineage}/{series.stage}@{ref.checkpoint}",),
         display_name=ref.checkpoint,
+        answer_rule=series.answer_rule,
         **_overrides(ref),
     )
 

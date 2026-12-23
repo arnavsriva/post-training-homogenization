@@ -50,12 +50,15 @@ lineages:
     # RL-Zero cards only show a quickstart (top_k 50, top_p 0.95); no recommendation.
     # Their templates carry their own instructions: Math wraps any user text in its "Answer:"
     # format, Code opens a <think> block. So they get the raw task text (raw_chat, D-064).
+    # Code's template opens <think>, but the model was RL-trained on a plain prompt (Olmo 3
+    # report, Section 6.1) and closes the block in 49 of 8,576 samples: it is graded on the whole
+    # text, by the last complete code block (answer_rule, D-077). Math opens no block.
     stages:
       - {stage: base, kind: base, model_id: allenai/Olmo-3-1025-7B, revision: a81bae42db3975be1671e27b9c9a56da1a9f980f, prompt_format: base_fewshot}
-      - {stage: rlzero_code, kind: rlzero, model_id: allenai/Olmo-3-7B-RL-Zero-Code, revision: a961af69d75f9c52b3ae4db7b1664d890229b7ca, prompt_format: raw_chat}
+      - {stage: rlzero_code, kind: rlzero, model_id: allenai/Olmo-3-7B-RL-Zero-Code, revision: a961af69d75f9c52b3ae4db7b1664d890229b7ca, prompt_format: raw_chat, answer_rule: whole_text_last_answer}
       - {stage: rlzero_math, kind: rlzero, model_id: allenai/Olmo-3-7B-RL-Zero-Math, revision: dee26a4074b88215cd1326472e1ab14d0259d892, prompt_format: raw_chat}
     rl_checkpoints:
-      - {model_id: allenai/Olmo-3-7B-RL-Zero-Code, stage: rlzero_code, kind: rlzero, branch_pattern: "^step_?\\d+$", detail: false}
+      - {model_id: allenai/Olmo-3-7B-RL-Zero-Code, stage: rlzero_code, kind: rlzero, branch_pattern: "^step_?\\d+$", detail: false, answer_rule: whole_text_last_answer}
       - {model_id: allenai/Olmo-3-7B-RL-Zero-Math, stage: rlzero_math, kind: rlzero, branch_pattern: "^step_?\\d+$", detail: false}
 
   olmo31_7b_rlzero:

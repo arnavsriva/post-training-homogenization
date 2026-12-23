@@ -4,6 +4,57 @@ Results and surprises, dated. The first study results are the pilot's (2026-12-2
 entries are from Hub metadata, the literature check and pipeline smoke runs. Anything not
 checked first-hand is marked UNVERIFIED.
 
+## 2026-12-23: Q-014 regrade of the RL-Zero cells on CPU (D-077, Q-015)
+
+- **Setup**:
+  - Regraded from the laptop copy `results/core` (hash-matched to the Volume, 2026-12-21).
+  - All prompts, native decoding (T 1.0), 2048 new tokens for code and 4096 for MATH-500.
+  - Verdicts went to scratch roots only; no copy of the results was written.
+  - Rule (b) is D-077's `whole_text_last_answer`.
+- **Olmo 3 RL-Zero Code**: D-064 finds almost no answers; (b) finds them. The full table is in
+  D-077.
+  - pass@1 under D-064: 0.3% (HumanEval+) and 0.1% (MBPP+). Under (b): 51.7% and 55.0%.
+  - pass@16 under D-064: 4.3% and 1.9%. Under (b): 87.0% and 81.6%.
+  - Extraction failures among finished samples: 99.6% and 99.9% under D-064, against 3.0% and
+    10.2% under (b).
+- **Glued fences**:
+  - The first pass of (b) left 960 MBPP+ samples with "no complete code block". The model ends
+    its reasoning with the fence glued to the sentence ("...work as expected.```python").
+  - Treating such a fence as a fence of its own brought that to 2 and raised MBPP+ pass@1 from
+    41.2% to 55.0% (HumanEval+: 47.7% to 51.7%). This is in D-077's rule.
+  - Glued fences in the local code cells: Olmo 3 RL-Zero Code 5.3% / 18.4% (HumanEval+ /
+    MBPP+), Olmo 3.1 RL-Zero Code 0.5% / 1.0%, Tulu SFT MBPP+ native 5 of 6,000, and every
+    other cell 0.
+- **What (b) still fails** (MBPP+):
+  - 226 `missing_entry_point`. In 60 the last block defines a case or underscore variant of the
+    name, in 160 another function name, and in 6 no function. Only 4 have an earlier block that
+    defines the right name.
+  - MBPP+ fixes the function name only in its test asserts, so a renamed function is a real
+    failure.
+- **Olmo 3.1 RL-Zero Code**: (b) agrees with D-064 within 1 point (45.1 vs 45.8, 53.3 vs 54.3),
+  so it keeps D-064.
+- **RL-Zero Math**: no change is needed.
+  - Neither template opens a block.
+  - pass@1 is 69.3% (Olmo 3) and 70.7% (3.1); pass@16 is 87.9% and 87.1%.
+  - Extraction failures: 1 and 0 finished samples; truncation is 25%.
+- **Ai2's numbers**: none are comparable.
+  - The Olmo 3 report (arXiv 2512.13961) shows train reward only for RL-Zero Code (Figure 24),
+    and AIME 2024/2025 for RL-Zero Math (Figures 24, 38, 39).
+  - Its RL-Zero evaluation uses 32K-token responses at T 1.0 (Section 6.1). Training used
+    16,384-token responses (Table 49), against our 2048-token code budget (D-072).
+  - The HF cards have no scores.
+- **Truncation dominates the RL-Zero Code cells**: 69% (HumanEval+) and 60% (MBPP+) of samples
+  hit the cap.
+  - About half of HumanEval+ pass@1 comes from truncated samples whose passing code is a
+    function written mid-reasoning (Q-015).
+  - If every truncated sample failed, pass@1 would be 24.5% and 30.9% (Olmo 3, (b)), and 18.3%
+    and 33.9% (Olmo 3.1, D-064).
+- **Side by side**: `outputs/q014/rlzero_code_samples.html` (local, gitignored) holds 20 random
+  samples (seed 20261223, 10 per task) with the code each rule extracted.
+  - D-064 extracts code from 1 of the 20, a wrong answer.
+  - (b) passes 11 and fails 4 (3 wrong answers, 1 missing entry point). It finds no answer in 5
+    truncated samples. 6 of the 11 passes come from truncated samples.
+
 ## 2026-12-21: The Modal share's generations (D-075; first checks, no verdicts yet)
 
 - **Jobs**: 16 done and 6 moved to Colab; every finished call exited 0, and none was lost

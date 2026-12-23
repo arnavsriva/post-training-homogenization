@@ -185,11 +185,16 @@ def to_samples(
     verdicts: Mapping[tuple[str, int], Mapping[str, Any]] | None,
     extra_stops: Sequence[str],
 ) -> dict[str, list[Sample]]:
-    """Graded samples per prompt id, in shard order; with their verdicts for code and math."""
+    """Graded samples per prompt id, in shard order; with their verdicts for code and math.
+
+    The text is read by the rule its verdict was graded under (`answer_rule`, D-077), so the
+    answer-level metrics see the answer the verifier graded; the verdict fingerprint, in this
+    unit's, changes with the rule.
+    """
     out: dict[str, list[Sample]] = defaultdict(list)
     for r in records:
-        g = graded_record(r, extra_stops)
         v = None if verdicts is None else verdicts[(r["prompt_id"], r["sample_idx"])]
+        g = graded_record(r, extra_stops, None if v is None else v.get("answer_rule"))
         reasoning = r["prompt_format"] in REASONING_FORMATS
         out[r["prompt_id"]].append(
             Sample(

@@ -94,6 +94,7 @@ class VerdictRecord(_Strict):
     status: Status
     outcome: Outcome
     extraction_method: str | None
+    answer_rule: str | None = None  # D-077; None: the prompt format's rule
     n_code_blocks: int | None
     extracted: str | None
     expected: str | None

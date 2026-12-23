@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from homog.generate.stops import first_stop
-from homog.models.registry import REASONING_FORMATS
+from homog.models.registry import REASONING_FORMATS, AnswerRule
 from homog.verify.records import EXTRACTION_FAILURES, Judgement
 
 GRADING_POLICY = "truncation-1"  # D-045; part of every verdict unit's fingerprint
@@ -42,10 +42,16 @@ def answer_region(text: str, close: str | None, opened: bool) -> str:
     return "" if opened else text
 
 
-def graded_text(record: Mapping[str, Any], extra_stops: Sequence[str] = ()) -> GradedText:
+def graded_text(
+    record: Mapping[str, Any],
+    extra_stops: Sequence[str] = (),
+    answer_rule: AnswerRule | None = None,
+) -> GradedText:
+    """`answer_rule` "whole_text_last_answer" (D-077) grades the whole text of a reasoning
+    format, even past a reasoning block the model never closed."""
     text = record["text"]
     stop_cut = None
-    if record["prompt_format"] in REASONING_FORMATS:
+    if record["prompt_format"] in REASONING_FORMATS and answer_rule != "whole_text_last_answer":
         text = answer_region(
             text, record.get("reasoning_close"), record.get("reasoning_open", False)
         )
@@ -56,12 +62,17 @@ def graded_text(record: Mapping[str, Any], extra_stops: Sequence[str] = ()) -> G
     return GradedText(text, stop_cut, record["finish_reason"] == "length" and stop_cut is None)
 
 
-def graded_record(record: Mapping[str, Any], extra_stops: Sequence[str] = ()) -> dict[str, Any]:
-    """The record as verifiers see it: `text` cut, plus `truncated`, `stop_cut` and
-    `output_blank` (whether the whole generated text, reasoning included, is blank)."""
-    g = graded_text(record, extra_stops)
+def graded_record(
+    record: Mapping[str, Any],
+    extra_stops: Sequence[str] = (),
+    answer_rule: AnswerRule | None = None,
+) -> dict[str, Any]:
+    """The record as verifiers see it: `text` cut, plus `truncated`, `stop_cut`,
+    `output_blank` (whether the whole generated text, reasoning included, is blank) and
+    `answer_rule` (D-077; None: the format's rule)."""
+    g = graded_text(record, extra_stops, answer_rule)
     return {**record, "text": g.text, "truncated": g.truncated, "stop_cut": g.stop_cut,
-            "output_blank": not record["text"].strip()}  # fmt: skip
+            "output_blank": not record["text"].strip(), "answer_rule": answer_rule}  # fmt: skip
 
 
 def apply_policy(judgement: Judgement, truncated: bool) -> Judgement:

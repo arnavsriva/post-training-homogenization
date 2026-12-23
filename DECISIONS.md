@@ -2184,6 +2184,85 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - Overwriting manifests on the Volume: the author's rule.
   - Syncing the embedding cache: large, and rebuilt from the shards.
 
+### D-077 A per-model grading rule tied to the trained output format: Olmo 3 RL-Zero Code is graded on its whole text by its last complete code block. ADOPTED (2026-12-23; resolves Q-014)
+- **The rule** (`answer_rule: whole_text_last_answer`, set on a `models.yaml` stage or RL-checkpoint
+  series; native format only):
+  - It grades the whole generated text, even when the template opened a reasoning block the model
+    never closed.
+  - **Code**: the last closed fenced Python block that parses as a whole and defines the entry
+    point. Helpers come from that block and the task prompt only. With no fences, it takes the last
+    complete top-level function that defines the entry point.
+  - It never takes an unclosed block, or a function still being written at the budget's cutoff.
+  - A fence glued to the end of a line ("as expected.```python", "return x```") counts as a fence
+    (`unglue_fences`). The model ends its reasoning that way in 18% of MBPP+ samples.
+  - **Math**: the whole text, in D-042's order.
+  - D-045 still holds: a truncated sample passes only with a complete answer before the cutoff.
+- **Wiring**:
+  - Verdicts record `answer_rule`.
+  - The verify fingerprint adds the rule and its version (`last-complete-1`) only when one is
+    set, so no other unit's fingerprint changes.
+  - The metrics read each sample's text under its verdict's rule, and the verdict fingerprint is
+    part of their own.
+  - `python -m homog.verify --answer-rule model|format|whole_text_last_answer` (default `model`)
+    regrades under either rule as a sensitivity.
+- **Where it applies**: `olmo3_7b_rlzero/rlzero_code` and its RL-checkpoint series.
+  - Like Think-SFT's after-`</think>` rule (D-070), it follows the format the checkpoint was
+    trained to produce.
+  - The Olmo 3 report (arXiv 2512.13961, Section 6.1) says RL-Zero trains with a "simple" custom
+    prompt per domain, because simple templates beat `<think></think>` templates from the
+    midtrained model.
+  - The repo's template opens `<think>` (Q-014), and the model closes it in 49 of 8,576 samples.
+- **The regrade** (2026-12-23, CPU, native, all prompts; pass@k with D-044 bootstrap CIs, in %;
+  "extraction failures" counts no_code, syntax_error and missing_entry_point among samples that
+  finished):
+
+  | Model, rule | HumanEval+ pass@1 | pass@16 | extraction failures | MBPP+ pass@1 | pass@16 | extraction failures |
+  |---|---|---|---|---|---|---|
+  | Olmo 3 RL-Zero Code, D-064 | 0.3 [0.1, 0.5] | 4.3 [1.2, 7.5] | 801/804 (99.6%) | 0.1 [0.0, 0.2] | 1.9 [0.5, 3.5] | 2,427/2,430 (99.9%) |
+  | Olmo 3 RL-Zero Code, (b) | 51.7 [46.3, 56.9] | 87.0 [81.4, 91.9] | 24/804 (3.0%) | 55.0 [51.2, 58.8] | 81.6 [77.5, 85.3] | 248/2,430 (10.2%) |
+  | Olmo 3.1 RL-Zero Code, D-064 | 45.8 [40.0, 51.6] | 78.3 [72.0, 84.5] | 12/491 (2.4%) | 54.3 [50.4, 58.1] | 80.7 [76.7, 84.5] | 183/2,391 (7.7%) |
+  | Olmo 3.1 RL-Zero Code, (b) | 45.1 [39.3, 50.9] | 77.6 [71.4, 83.9] | 0/491 (0.0%) | 53.3 [49.3, 57.2] | 80.7 [76.7, 84.8] | 145/2,391 (6.1%) |
+
+- **The author's decision rule**:
+  - The rule was: adopt (b) if D-064's extraction failures are high and its pass@1 is far below
+    Ai2's numbers; keep D-064 if the two agree within about 2 points.
+  - **Ai2 reports no HumanEval+ or MBPP+ score for any RL-Zero Code model.** Figure 24 of the
+    report shows only train reward for code, and AIME for math. The HF card has no scores.
+  - So the comparison is with the sibling, Olmo 3.1 RL-Zero Code, whose template opens no block:
+    45.8 / 54.3 under D-064.
+  - D-064 (99.6% / 99.9% extraction failures, pass@1 0.3 / 0.1) fails on both counts. (b) lands
+    in the sibling's range. Adopted.
+- **Olmo 3.1 RL-Zero Code keeps D-064.** (b) is within 1 point there (45.1 vs 45.8, 53.3 vs
+  54.3). The gap is D-041 being laxer: it takes an unclosed final block in a finished sample, and
+  helpers from any block.
+  - So (b) may read Olmo 3 RL-Zero Code up to about 1 point low against models graded by D-041.
+    This is a known asymmetry, to be reported with RQ4.
+- **RL-Zero Math needs nothing.**
+  - Neither Math template opens a block (`reasoning_open` is false in all 7,952 samples of each),
+    so D-064 already reads the whole text, and (b) would grade identically.
+  - Extraction failures: 1 of 4,777 finished samples (Olmo 3) and 0 of 4,722 (3.1).
+  - pass@1 is 69.3 [65.9, 72.6] and 70.7 [67.3, 74.1].
+  - A `\boxed{}` answer and an "Answer:" line appear together in 15 and 10 samples. In none
+    does the line come after the box.
+- **Rejected**:
+  - **Keep D-064** (Q-014's option b): the cell would have no answers, and RQ4 would lose its
+    Olmo 3 code control.
+  - **Regenerate with a plain wrapper** (option c, about $6 of GPU): the exact code training
+    prompt lives in open-instruct and is UNVERIFIED. The report says only that the evaluation
+    prompts were "cleaned" to match the training prompts.
+  - **One rule for the whole RL-Zero family, or for all of raw_chat**: the other three cells
+    have no unclosed block, and switching them would move their scores by up to 1 point for no
+    reason.
+  - **D-041 on the whole text** (skipping only the answer region): it takes unclosed blocks and
+    helpers from any block, which the author's rule forbids ("never take code from an incomplete
+    draft").
+- **Unblocked and open**:
+  - The D-045 reruns at 4096 tokens for the RL-Zero Code cells (GPU; `scripts/status.py`).
+  - Q-015: code written mid-reasoning in truncated samples.
+  - Glued fences under D-041: 0.5-1.0% of Olmo 3.1 RL-Zero Code samples, 5 of 6,000 Tulu SFT
+    MBPP+ native samples, and none in the other local code cells. The Olmo Instruct chain is not
+    generated yet. D-041 is unchanged, so no existing grading moves.
+
 ## C. Open questions that need the author (2026-11-28)
 
 - **Q-001 Truncation at 4096 tokens.** Olmo 3 Instruct ships `max_new_tokens` 32768 and the
@@ -2382,6 +2461,37 @@ The notebooks install `requirements-colab.txt`, which resolves only with D-054's
   - **Proposal**: (a), applied to this cell only and reported as a deviation from the
     checkpoint's template. The D-045 reruns (4096 tokens) for the four RL-Zero Code cells,
     60-81% truncated, wait for this decision; under (b) they cannot help this cell.
+  - **RESOLVED 2026-12-23 by the author's decision rule: D-077.** The author asked for a CPU
+    regrade under D-064 and under a whole-text rule that takes the last complete, syntactically
+    valid code block. D-064's extraction failures were 99.6% (HumanEval+) and 99.9% (MBPP+), and
+    Ai2 reports no code scores for this model. The whole-text rule is adopted for this checkpoint
+    only.
+- **Q-015 Code written mid-reasoning in truncated samples (added 2026-12-23, D-045, D-077).**
+  - **What happens**: under D-045, a truncated sample passes if a complete answer came before
+    the cutoff. In RL-Zero Code cells, most such passes are a function written in the reasoning
+    with no fences ("the code structure will look something like this: def ..."), followed by
+    more reasoning, then the cutoff.
+    - Truncated passes are 700 of 2,576 samples (Olmo 3, (b), HumanEval+), 569 of them bare
+      functions.
+    - They are 709 of 2,576 for Olmo 3.1 under D-064, 625 of them bare.
+  - **How much it moves pass@1** (%):
+
+    | Cell | As graded | No bare code in truncated samples | Truncated always fails |
+    |---|---|---|---|
+    | Olmo 3 RL-Zero Code (b), HumanEval+ | 51.7 | 29.6 | 24.5 |
+    | Olmo 3 RL-Zero Code (b), MBPP+ | 55.0 | 35.5 | 30.9 |
+    | Olmo 3.1 RL-Zero Code (D-064), HumanEval+ | 45.8 | 21.5 | 18.3 |
+    | Olmo 3.1 RL-Zero Code (D-064), MBPP+ | 54.3 | 37.6 | 33.9 |
+
+  - **Scope**: this is D-045 itself, not D-077. It applies to every model graded at 2048 tokens,
+    most where truncation is high (60-69% for these cells). Math treats it the same way: a
+    `\boxed{}` inside the reasoning counts.
+  - **Options**:
+    - (a) Keep D-045, which matches how math is graded.
+    - (b) In truncated samples, count only fenced code.
+    - (c) Keep (a) for the main numbers and report "truncated always fails" as a sensitivity.
+  - **Proposal**: (c). The D-045 reruns at 4096 tokens will also shrink the effect. Needs the
+    author.
 
 ---
 
